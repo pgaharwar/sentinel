@@ -1,0 +1,66 @@
+# CLAUDE.md: rules for working in this repo
+
+Sentinel is a LangGraph financial research agent: a chat API, autonomous runs on a schedule or
+trigger, and (later) its own MCP server. Read `DESIGN.md` for the architecture and roadmap before
+making changes.
+
+## How we work
+
+- **Small, iterative changes.** One feature or fix per branch and pull request. Branch names:
+  `feat/<short-name>`, `fix/<short-name>`, `docs/<short-name>`, `chore/<short-name>`.
+- **Conventional commits:** `feat: ...`, `fix: ...`, `docs: ...`, `test: ...`, `refactor: ...`, `chore: ...`.
+- **Docs move with code.** Every change that alters behaviour, configuration, commands or
+  architecture updates `README.md` and/or `DESIGN.md` in the *same* pull request. New decisions
+  get a row in the decision log in `DESIGN.md`.
+- **Green before merge.** Run `make check` (ruff, mypy, pytest) locally; CI runs the same checks.
+- Never push directly to `main` except for the initial scaffold.
+
+## Commands
+
+| Task | Command |
+| --- | --- |
+| Install dependencies | `make setup` (uses `uv`) |
+| Create `.env` with generated secrets | `make env` |
+| Start the stack (app, Postgres, Langfuse) | `make up` |
+| Lint, type-check, test | `make check` |
+| One real model call through the graph | `make smoke` |
+| Show effective model config | `make config` |
+
+## Code rules
+
+- **Every LLM call goes through `sentinel.models.get_chat_model(tier)`.** Never construct a
+  provider client or hard-code a model name in a node. Models and reasoning effort are config
+  (`SENTINEL_FAST_*`, `SENTINEL_STRONG_*`). Default to the `fast` tier; use `strong` only where an
+  evaluation shows `fast` falls short, and note why in `DESIGN.md`.
+- **Graph nodes** take `(state, runtime: Runtime[RunContext])` and return a *partial* state
+  update. Never mutate `state` in place. Per-run facts (user, tier, effort) belong in
+  `RunContext`, not in state.
+- **Every graph run uses `observability.run_config(...)`**, which sets the recursion cap, trace
+  callbacks and trace metadata. Never rely on LangGraph's default recursion limit (10,007).
+- **Async** for anything that does I/O. No blocking calls inside `async def`.
+- **Typed:** `mypy --strict` must pass. Pydantic models at every API boundary.
+- **Secrets** come from environment variables only. Never commit `.env`, never log keys, prompts
+  containing personal data, or full model responses at INFO level.
+- **Dependencies** are added with `uv add` (runtime) or `uv add --dev` (tooling) so `uv.lock`
+  stays in sync. Keep version ranges bounded.
+
+## Tests
+
+- Unit tests run on the fake model (`fake:<label>` model ids, set in `tests/conftest.py`):
+  no API keys, no network, deterministic. Every new node, route or tool gets tests.
+- Anything that needs a real model or service is an explicit opt-in (for now: `make smoke`).
+
+## Layout
+
+```
+src/sentinel/
+  config.py          settings (env prefix SENTINEL_), model tiers, reasoning effort
+  models.py          chat model factory, effort validation, fake model
+  observability.py   Langfuse tracing, run config, logging
+  db.py              Postgres access
+  graphs/            LangGraph graphs (state.py holds state + RunContext)
+  api/               FastAPI app, routes, schemas
+  cli.py             `sentinel config`, `sentinel smoke`
+tests/               pytest suite (fake model)
+scripts/             developer scripts (init_env.py)
+```

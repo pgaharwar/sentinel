@@ -1,0 +1,99 @@
+# Sentinel design
+
+This file is the source of truth for architecture and decisions. Update it in the same pull
+request as any change that affects them.
+
+## Goals
+
+- Answer research questions about a watchlist of companies, grounded in SEC filings and market
+  data, with citations.
+- Run research autonomously (on a schedule or when an event fires) and publish briefings after
+  compliance checks and human approval.
+- Expose the agent's capabilities as an MCP server for other agents and tools.
+- Production habits from day one: typed config, tracing, tests without network access, CI.
+
+Non-goals: personalised investment advice, trade execution.
+
+## Architecture
+
+```
+ Chat API clients     MCP clients (Phase 9)     Schedules / triggers (Phase 7)
+        |                     |                              |
+     FastAPI             MCP server                        Worker
+        \____________________ | _____________________________/
+                              v
+                   LangGraph runtime (graphs/)
+        supervisor -> research | market data | news -> writer -> compliance
+                              |
+     Postgres + pgvector   Redis (Phase 7)   LLM APIs, EDGAR, Finnhub   Langfuse
+```
+
+All three entry points are thin layers over the same graphs, so every guardrail, trace and test
+applies to all of them.
+
+### Current state (Phase 1)
+
+```
+START -> respond -> END
+```
+
+`respond` calls the configured model with a system prompt that rules out personalised advice.
+The API exposes it as `/v1/ask` (JSON) and `/v1/ask/stream` (Server-Sent Events).
+
+### Target graph (Phases 4 to 7)
+
+`intake` -> `supervisor` (dispatches subagents with `Send`, loops until it has enough) ->
+`writer` -> `compliance` (fixed checks; failures loop back to `writer`, capped) -> chat:
+`respond` / autonomous: `approval` (`interrupt()`) -> `publish`.
+
+## Key design rules
+
+| Area | Rule |
+| --- | --- |
+| Models | Every call goes through `models.get_chat_model(tier)`. Two tiers, each with its own model id and reasoning effort from config. `fast` is the default everywhere. |
+| Reasoning effort | Validated against the model's LangChain profile when the model is built, so a bad value fails at startup. Callers may override per request when `SENTINEL_ALLOW_REQUEST_OVERRIDES` is on. |
+| State vs context | State (checkpointed) holds what changes during a run. `RunContext` holds per-run facts: user, tier, effort. |
+| Run limits | Every run sets `recursion_limit` from config (default 25), never LangGraph's default. |
+| Tracing | Every run gets a fresh Langfuse handler; user, session and tags go in run metadata. Tracing failures never fail a request. |
+| Testing | Unit tests use `fake:` models (deterministic echo, supports streaming). No network in tests. |
+| Secrets | Environment only. `.env` is generated locally by `scripts/init_env.py` and git-ignored. |
+
+## Stack
+
+| Layer | Choice |
+| --- | --- |
+| Orchestration | LangGraph 1.2 |
+| Components | LangChain 1.4 (`init_chat_model`, later loaders, splitters, `PGVector`) |
+| Models | Fast: `openai:gpt-6-luna` (effort `low`). Strong: `openai:gpt-6.1-sol` (effort `medium`). Anthropic Haiku 5.5 / Sonnet 5.5 by config. |
+| API | FastAPI, versioned `/v1`, SSE streaming |
+| Storage | Postgres 17 + pgvector (vectors, checkpoints, long-term memory) |
+| Tracing | Langfuse v4 self-hosted (SDK 5) |
+| Data (Phase 2+) | SEC EDGAR APIs (filings, XBRL facts), Finnhub free tier (quotes, news, earnings dates) |
+| Tooling | Python 3.12, uv, ruff, mypy strict, pytest, GitHub Actions, Docker Compose |
+
+## Roadmap
+
+| Phase | Scope | Status |
+| --- | --- | --- |
+| 1 | Foundation: config, model tiers with reasoning effort, minimal graph, API with streaming, Langfuse, Docker Compose, CI | In progress |
+| 2 | First agent: tool-calling loop with Finnhub and EDGAR company-facts tools | Planned |
+| 3 | RAG over filings: ingestion, hybrid search, reranking, citations, agentic RAG subgraph | Planned |
+| 4 | Memory and context: Postgres checkpointer, long-term store, history trimming | Planned |
+| 5 | Supervisor and subagents (`Command`, `Send`) | Planned |
+| 6 | Compliance, guardrails, PII masking, authentication, human approval | Planned |
+| 7 | Autonomous mode: worker, Redis queue, schedules and event triggers | Planned |
+| 8 | Evaluation in CI, LLM-as-judge, dashboards, prompt versioning | Planned |
+| 9 | MCP: consume external servers, expose our own | Planned |
+| 10 | Production hardening: rate limits, caching, model routing, Kubernetes | Planned |
+
+## Decision log
+
+| Date | Decision | Why |
+| --- | --- | --- |
+| 2026-10-23 | LangGraph for orchestration, LangChain for components | Loops, durable state, human approval and subagents; LangChain supplies integrations |
+| 2026-10-23 | Two model tiers, each with configurable model and reasoning effort; cheapest tier by default | Cost: gpt-6-luna and Claude Haiku 5.5 cost $0.10 / $0.50 per million tokens, about 1/20 of the strong tier |
+| 2026-10-23 | OpenAI as the default provider; Anthropic by config | The OpenAI key is available now; switching is configuration only |
+| 2026-10-23 | Self-hosted Langfuse for tracing | Open source; data stays local, as a regulated firm would require |
+| 2026-10-23 | Postgres + pgvector as the single database | One system for vectors, checkpoints and memory |
+| 2026-10-23 | EDGAR + Finnhub free tier for data | Free to start; behind one interface so a paid provider can replace it |
+| 2026-10-23 | API first; UI later on the same API | A future web, Slack or mobile client needs no backend changes |

@@ -1,0 +1,92 @@
+# Sentinel
+
+A financial research agent built on LangGraph. It answers questions about a watchlist of
+companies through an API, will run research on its own on a schedule or when events fire, and
+will expose its tools as an MCP server.
+
+**Status:** Phase 1 (foundation) of 10. See [`DESIGN.md`](DESIGN.md) for the architecture and
+roadmap, and [`CLAUDE.md`](CLAUDE.md) for contribution rules.
+
+Initial corpus: META, GOOGL, NVDA, TSLA, SPCX, MU, AMD, AMAT.
+
+## Quick start
+
+Prerequisites: [Docker Desktop](https://www.docker.com/products/docker-desktop/),
+[uv](https://docs.astral.sh/uv/) and an OpenAI or Anthropic API key (API billing is separate
+from ChatGPT or Claude subscriptions).
+
+```bash
+git clone https://github.com/pgaharwar/sentinel.git && cd sentinel
+make env        # creates .env with generated secrets for Postgres and Langfuse
+# edit .env: set OPENAI_API_KEY (or ANTHROPIC_API_KEY and switch the SENTINEL_*_MODEL values)
+make up         # builds and starts the app, Postgres and Langfuse (first start takes ~3 minutes)
+make smoke      # one real model call; prints the answer, tokens and a Langfuse trace link
+```
+
+Then:
+
+- API docs: http://localhost:8000/docs
+- Langfuse: http://localhost:3000. Sign in with `LF_ADMIN_EMAIL` / `LF_ADMIN_PASSWORD` from `.env`.
+
+```bash
+curl -s localhost:8000/v1/ask -H 'content-type: application/json' \
+  -d '{"question": "What does Applied Materials sell?"}' | python3 -m json.tool
+
+# streamed (Server-Sent Events)
+curl -N localhost:8000/v1/ask/stream -H 'content-type: application/json' \
+  -d '{"question": "What does Applied Materials sell?"}'
+```
+
+## Configuration
+
+All settings are environment variables (see [`.env.example`](.env.example)).
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `SENTINEL_FAST_MODEL` | `openai:gpt-6-luna` | Default model for every step (`<provider>:<model>`) |
+| `SENTINEL_FAST_REASONING_EFFORT` | `low` | Reasoning effort for the fast tier; blank = model default |
+| `SENTINEL_STRONG_MODEL` | `openai:gpt-6.1-sol` | Model for steps that need more capability |
+| `SENTINEL_STRONG_REASONING_EFFORT` | `medium` | Reasoning effort for the strong tier |
+| `SENTINEL_MODEL_TIMEOUT_S` | `60` | Per-call timeout |
+| `SENTINEL_MODEL_MAX_RETRIES` | `2` | Provider retries per call |
+| `SENTINEL_RECURSION_LIMIT` | `25` | Max graph steps per run |
+| `SENTINEL_ALLOW_REQUEST_OVERRIDES` | `true` | Let API callers choose `tier` / `reasoning_effort` per request |
+| `SENTINEL_DATABASE_URL` | local Postgres | App database (pgvector) |
+| `SENTINEL_TRACING_ENABLED` | `true` | Send traces to Langfuse when its keys are set |
+| `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | | Provider keys, read by the SDKs |
+| `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` / `LANGFUSE_BASE_URL` | generated | Tracing |
+
+Reasoning effort levels: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. Which
+levels a model accepts is checked against its LangChain model profile at startup (for example,
+`gpt-6-luna` accepts `none` through `max` but not `minimal`).
+
+Switching to Claude is configuration only:
+
+```bash
+SENTINEL_FAST_MODEL=anthropic:claude-haiku-5-5
+SENTINEL_STRONG_MODEL=anthropic:claude-sonnet-5-5
+ANTHROPIC_API_KEY=...
+```
+
+## API
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/health` | Liveness |
+| GET | `/health/ready` | Database reachable, model keys present, tracing on/off |
+| POST | `/v1/ask` | Answer a question: `{question, session_id?, tier?, reasoning_effort?}` |
+| POST | `/v1/ask/stream` | Same, streamed as SSE `token` events then `done` |
+
+Callers can pass `x-user-id` (until authentication lands in Phase 6) and `x-request-id`.
+
+## Development
+
+```bash
+make setup      # uv sync
+make check      # ruff + mypy --strict + pytest (tests use a fake model: no keys needed)
+make fmt        # format and auto-fix
+make config     # effective model configuration inside the running app
+```
+
+Without Docker you can run the API directly: `uv run uvicorn sentinel.api.app:app --reload`
+(set `SENTINEL_DATABASE_URL` to a reachable Postgres for `/health/ready`).
