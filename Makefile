@@ -1,0 +1,46 @@
+.DEFAULT_GOAL := help
+.PHONY: help setup env up down logs ps check lint fmt typecheck test smoke config
+
+help: ## List targets
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
+
+setup: ## Install dependencies (uv)
+	uv sync
+
+env: ## Create .env from .env.example with generated secrets
+	python3 scripts/init_env.py
+
+up: ## Build and start the stack (app, Postgres, Langfuse)
+	docker compose up -d --build
+	@echo "API: http://localhost:8000/docs   Langfuse: http://localhost:3000 (first start ~3 min)"
+
+down: ## Stop the stack (data volumes are kept)
+	docker compose down
+
+logs: ## Follow the app logs
+	docker compose logs -f app
+
+ps: ## Show service status
+	docker compose ps
+
+check: lint typecheck test ## Everything CI runs
+
+lint: ## Ruff lint and format check
+	uv run ruff check .
+	uv run ruff format --check .
+
+fmt: ## Format and auto-fix
+	uv run ruff format .
+	uv run ruff check --fix .
+
+typecheck: ## mypy --strict
+	uv run mypy
+
+test: ## pytest (fake model, no keys needed)
+	uv run pytest
+
+smoke: ## One real model call through the graph, inside the running app container
+	docker compose exec app sentinel smoke
+
+config: ## Effective model and tracing configuration of the running app
+	docker compose exec app sentinel config
