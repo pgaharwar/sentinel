@@ -75,9 +75,16 @@ ANTHROPIC_API_KEY=...
 | GET | `/health` | Liveness |
 | GET | `/health/ready` | Database reachable, model keys present, tracing on/off |
 | POST | `/v1/ask` | Answer a question: `{question, session_id?, tier?, reasoning_effort?}` |
-| POST | `/v1/ask/stream` | Same, streamed as SSE `token` events then `done` |
+| POST | `/v1/ask/stream` | Same, streamed as Server-Sent Events (see below) |
 
 Callers can pass `x-user-id` (until authentication lands in Phase 6) and `x-request-id`.
+
+**Streaming details.** `/v1/ask/stream` sends `event: token` (`{"text": ...}`) repeatedly, then
+`event: done` (model, tier, effort, latency, trace id) or `event: error`. While the model is
+thinking and has nothing to send, the server sends a `: ping` comment every 15 seconds so proxies
+don't drop the connection; SSE clients ignore it. Bad requests (disabled overrides, an effort the
+model doesn't support) fail with a normal `403`/`400` *before* the stream starts. If the client
+disconnects, the model call is cancelled, so no tokens are generated (or billed) after that.
 
 ## Development
 
