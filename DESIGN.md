@@ -55,6 +55,8 @@ The API exposes it as `/v1/ask` (JSON) and `/v1/ask/stream` (Server-Sent Events)
 | State vs context | State (checkpointed) holds what changes during a run. `RunContext` holds per-run facts: user, tier, effort. |
 | Run limits | Every run sets `recursion_limit` from config (default 25), never LangGraph's default. |
 | Tracing | Every run gets a fresh Langfuse handler; user, session and tags go in run metadata. Tracing failures never fail a request. |
+| Streaming | FastAPI's native SSE (`EventSourceResponse`), with automatic 15 s keep-alive pings. Request validation runs in a dependency, so errors are real HTTP statuses, never a 200 stream with an error inside. The graph runs in its own task (`routes._detached`): Starlette's disconnect cancellation is sticky (anyio) and would otherwise cancel LangGraph's cleanup and leave the model call running. A regression test covers it. |
+| Simplicity | Prefer the simplest code that handles real edge cases (cost, failures, disconnects) over stylistic polish. |
 | Testing | Unit tests use `fake:` models (deterministic echo, supports streaming). No network in tests. |
 | Secrets | Environment only. `.env` is generated locally by `scripts/init_env.py` and git-ignored. |
 
@@ -97,3 +99,4 @@ The API exposes it as `/v1/ask` (JSON) and `/v1/ask/stream` (Server-Sent Events)
 | 2026-10-23 | Postgres + pgvector as the single database | One system for vectors, checkpoints and memory |
 | 2026-10-23 | EDGAR + Finnhub free tier for data | Free to start; behind one interface so a paid provider can replace it |
 | 2026-10-23 | API first; UI later on the same API | A future web, Slack or mobile client needs no backend changes |
+| 2026-10-24 | SSE via FastAPI's `EventSourceResponse`; graph streamed from a detached task | Less code, keep-alive pings built in; a client disconnect provably stops the model call (found in testing: before this, it kept generating) |

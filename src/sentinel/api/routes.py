@@ -2,22 +2,31 @@
 
 from __future__ import annotations
 
-import json
+import asyncio
 import logging
 import time
 from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
 from typing import Annotated, Any
 
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from fastapi.responses import StreamingResponse
-from langchain_core.messages import AIMessageChunk, HumanMessage
+from fastapi.sse import EventSourceResponse, ServerSentEvent
+from langchain_core.messages import HumanMessage
+from langchain_core.runnables import RunnableConfig
 
 from sentinel import __version__
 from sentinel.api.schemas import AskRequest, AskResponse, Health, Readiness, Usage
 from sentinel.config import Settings, Tier, get_settings
 from sentinel.db import check_database
 from sentinel.graphs.state import RunContext
-from sentinel.models import ModelConfigError, missing_provider_keys, spec_for
+from sentinel.models import (
+    ModelConfigError,
+    ModelSpec,
+    build_chat_model,
+    missing_provider_keys,
+    spec_for,
+)
 from sentinel.observability import new_trace_handler, run_config, trace_id_of, tracing_configured
 
 log = logging.getLogger("sentinel.api")
@@ -25,14 +34,61 @@ router = APIRouter()
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 
-def _run_context(body: AskRequest, request: Request, settings: Settings) -> RunContext:
+@dataclass
+class Run:
+    """Everything one /v1/ask call needs, prepared before the response starts."""
+
+    ctx: RunContext
+    spec: ModelSpec
+    config: RunnableConfig
+    graph_input: dict[str, Any]
+    handler: Any = None
+    started: float = field(default_factory=time.perf_counter)
+
+    def latency_ms(self) -> float:
+        return round((time.perf_counter() - self.started) * 1000, 1)
+
+    def trace_id(self) -> str | None:
+        return trace_id_of(self.handler)
+
+
+def prepare_run(body: AskRequest, request: Request, settings: SettingsDep) -> Run:
+    """Dependency shared by both ask routes. It runs *before* any response is sent, so a bad
+    request gets a real 4xx status, even on the streaming route."""
     if (body.tier or body.reasoning_effort) and not settings.allow_request_overrides:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "per-request model overrides are disabled")
     # Phase 6 replaces this header with real authentication.
     user_id = request.headers.get("x-user-id", "anonymous")[:128]
-    return RunContext(
+    ctx = RunContext(
         user_id=user_id, tier=body.tier or Tier.FAST, reasoning_effort=body.reasoning_effort
     )
+    spec = spec_for(ctx.tier, settings, reasoning_effort=ctx.reasoning_effort)
+    try:
+        build_chat_model(spec)  # cached; rejects an effort this model doesn't support -> 400
+    except ModelConfigError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+
+    streaming = request.url.path.endswith("/stream")
+    handler = new_trace_handler(settings)
+    config = run_config(
+        settings,
+        run_name="ask_stream" if streaming else "ask",
+        user_id=ctx.user_id,
+        session_id=body.session_id,
+        request_id=getattr(request.state, "request_id", None),
+        tags=[ctx.tier.value, *(["stream"] if streaming else [])],
+        handler=handler,
+    )
+    return Run(
+        ctx=ctx,
+        spec=spec,
+        config=config,
+        graph_input={"messages": [HumanMessage(body.question)]},
+        handler=handler,
+    )
+
+
+RunDep = Annotated[Run, Depends(prepare_run)]
 
 
 @router.get("/health", response_model=Health, tags=["health"])
@@ -60,108 +116,91 @@ async def ready(response: Response, settings: SettingsDep) -> Readiness:
 
 
 @router.post("/v1/ask", response_model=AskResponse, tags=["ask"])
-async def ask(body: AskRequest, request: Request, settings: SettingsDep) -> AskResponse:
+async def ask(run: RunDep, request: Request) -> AskResponse:
     """Ask a question and get the whole answer at once."""
-    ctx = _run_context(body, request, settings)
-    spec = spec_for(ctx.tier, settings, reasoning_effort=ctx.reasoning_effort)
-    handler = new_trace_handler(settings)
-    config = run_config(
-        settings,
-        run_name="ask",
-        user_id=ctx.user_id,
-        session_id=body.session_id,
-        request_id=getattr(request.state, "request_id", None),
-        tags=[ctx.tier.value],
-        handler=handler,
-    )
-    started = time.perf_counter()
     try:
         result = await request.app.state.ask_graph.ainvoke(
-            {"messages": [HumanMessage(body.question)]}, config=config, context=ctx
+            run.graph_input, config=run.config, context=run.ctx
         )
-    except ModelConfigError as exc:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
     except Exception as exc:
         log.exception("ask failed")
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, "the model call failed") from exc
 
     reply = result["messages"][-1]
-    usage: dict[str, Any] = dict(getattr(reply, "usage_metadata", None) or {})
+    usage = reply.usage_metadata or {}
     return AskResponse(
         answer=reply.text,
-        model=spec.model,
-        tier=ctx.tier,
-        reasoning_effort=spec.reasoning_effort,
-        usage=Usage(
-            input_tokens=usage.get("input_tokens", 0),
-            output_tokens=usage.get("output_tokens", 0),
-            total_tokens=usage.get("total_tokens", 0),
-        ),
-        latency_ms=round((time.perf_counter() - started) * 1000, 1),
-        trace_id=trace_id_of(handler),
+        model=run.spec.model,
+        tier=run.ctx.tier,
+        reasoning_effort=run.spec.reasoning_effort,
+        usage=Usage(**{k: usage.get(k, 0) for k in Usage.model_fields}),
+        latency_ms=run.latency_ms(),
+        trace_id=run.trace_id(),
     )
 
 
-def _sse(event: str, data: dict[str, Any]) -> str:
-    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+async def _detached(stream: AsyncIterator[Any]) -> AsyncIterator[Any]:
+    """Iterate ``stream`` in its own asyncio task and relay its items through a queue.
 
-
-@router.post("/v1/ask/stream", tags=["ask"])
-async def ask_stream(
-    body: AskRequest, request: Request, settings: SettingsDep
-) -> StreamingResponse:
-    """Ask a question and stream the answer as Server-Sent Events.
-
-    Events: ``token`` ({"text"}) repeatedly, then ``done`` ({"model", "tier", "trace_id", ...})
-    or ``error`` ({"message"}).
+    Why: when a client disconnects, Starlette cancels the response with an anyio cancellation,
+    which is sticky: every later ``await`` in that scope is cancelled too. If the graph ran in the
+    response's scope, LangGraph's own cleanup would be cancelled halfway and the model call would
+    keep running (and billing) with nobody listening. Running it in a separate task and
+    cancelling that task with a plain asyncio cancel lets LangGraph stop the model call properly.
     """
-    ctx = _run_context(body, request, settings)
-    spec = spec_for(ctx.tier, settings, reasoning_effort=ctx.reasoning_effort)
-    handler = new_trace_handler(settings)
-    config = run_config(
-        settings,
-        run_name="ask_stream",
-        user_id=ctx.user_id,
-        session_id=body.session_id,
-        request_id=getattr(request.state, "request_id", None),
-        tags=[ctx.tier.value, "stream"],
-        handler=handler,
-    )
-    graph = request.app.state.ask_graph
+    queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
 
-    async def events() -> AsyncIterator[str]:
-        started = time.perf_counter()
+    async def pump() -> None:
         try:
-            async for chunk, meta in graph.astream(
-                {"messages": [HumanMessage(body.question)]},
-                config=config,
-                context=ctx,
-                stream_mode="messages",
-            ):
-                if isinstance(chunk, AIMessageChunk) and meta.get("langgraph_node") == "respond":
-                    text = chunk.text
-                    if text:
-                        yield _sse("token", {"text": text})
-        except ModelConfigError as exc:
-            yield _sse("error", {"message": str(exc)})
-            return
-        except Exception:
-            log.exception("ask_stream failed")
-            yield _sse("error", {"message": "the model call failed"})
-            return
-        yield _sse(
-            "done",
-            {
-                "model": spec.model,
-                "tier": ctx.tier.value,
-                "reasoning_effort": spec.reasoning_effort,
-                "latency_ms": round((time.perf_counter() - started) * 1000, 1),
-                "trace_id": trace_id_of(handler),
-            },
-        )
+            async for item in stream:
+                await queue.put(("item", item))
+            await queue.put(("end", None))
+        except Exception as exc:
+            await queue.put(("error", exc))
 
-    return StreamingResponse(
-        events(),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    task = asyncio.create_task(pump())
+    try:
+        while True:
+            kind, value = await queue.get()
+            if kind == "end":
+                return
+            if kind == "error":
+                raise value
+            yield value
+    finally:
+        task.cancel()  # no-op if the graph already finished
+        with anyio.CancelScope(shield=True):  # wait for LangGraph's cleanup, even when cancelled
+            await asyncio.gather(task, return_exceptions=True)
+
+
+@router.post("/v1/ask/stream", response_class=EventSourceResponse, tags=["ask"])
+async def ask_stream(run: RunDep, request: Request) -> AsyncIterator[ServerSentEvent]:
+    """Stream the answer as Server-Sent Events: ``token`` events, then ``done`` or ``error``.
+
+    FastAPI handles the SSE format and a keep-alive ping every 15 s while the model is quiet
+    (long reasoning before the first token).
+
+    The graph runs in its own task (``_detached``) so a client disconnect stops the model call;
+    see that function for why.
+    """
+    stream = request.app.state.ask_graph.astream(
+        run.graph_input, config=run.config, context=run.ctx, stream_mode="messages"
+    )
+    try:
+        async for chunk, meta in _detached(stream):
+            if meta.get("langgraph_node") == "respond" and (text := chunk.text):
+                yield ServerSentEvent(event="token", data={"text": text})
+    except Exception:
+        log.exception("ask_stream failed")
+        yield ServerSentEvent(event="error", data={"message": "the model call failed"})
+        return
+    yield ServerSentEvent(
+        event="done",
+        data={
+            "model": run.spec.model,
+            "tier": run.ctx.tier.value,
+            "reasoning_effort": run.spec.reasoning_effort,
+            "latency_ms": run.latency_ms(),
+            "trace_id": run.trace_id(),
+        },
     )
