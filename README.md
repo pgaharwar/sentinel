@@ -97,3 +97,6 @@ make config     # effective model configuration inside the running app
 
 Without Docker you can run the API directly: `uv run uvicorn sentinel.api.app:app --reload`
 (set `SENTINEL_DATABASE_URL` to a reachable Postgres for `/health/ready`).
+
+Every pull request runs the same checks in GitHub Actions, plus a Docker build. See
+[`docs/CI.md`](docs/CI.md) for how CI is set up and what to do when it fails.
