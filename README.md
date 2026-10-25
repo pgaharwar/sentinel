@@ -45,6 +45,7 @@ All settings are environment variables (see [`.env.example`](.env.example)).
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
+| `SENTINEL_ENV` | `dev` | `dev`, `test` or `prod`. Added to trace tags and used as the Langfuse environment, so traces from each can be filtered apart |
 | `SENTINEL_FAST_MODEL` | `openai:gpt-6-luna` | Default model for every step (`<provider>:<model>`) |
 | `SENTINEL_FAST_REASONING_EFFORT` | `low` | Reasoning effort for the fast tier; blank = model default |
 | `SENTINEL_STRONG_MODEL` | `openai:gpt-6.1-sol` | Model for steps that need more capability |
