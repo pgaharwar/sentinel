@@ -95,5 +95,8 @@ make fmt        # format and auto-fix
 make config     # effective model configuration inside the running app
 ```
 
+To understand how every file was made, rebuild Phase 1 yourself with
+[`docs/BUILD_FROM_SCRATCH.md`](docs/BUILD_FROM_SCRATCH.md): 25 small steps, each with a check.
+
 Without Docker you can run the API directly: `uv run uvicorn sentinel.api.app:app --reload`
 (set `SENTINEL_DATABASE_URL` to a reachable Postgres for `/health/ready`).
