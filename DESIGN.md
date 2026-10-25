@@ -100,3 +100,4 @@ The API exposes it as `/v1/ask` (JSON) and `/v1/ask/stream` (Server-Sent Events)
 | 2026-10-23 | EDGAR + Finnhub free tier for data | Free to start; behind one interface so a paid provider can replace it |
 | 2026-10-23 | API first; UI later on the same API | A future web, Slack or mobile client needs no backend changes |
 | 2026-10-24 | SSE via FastAPI's `EventSourceResponse`; graph streamed from a detached task | Less code, keep-alive pings built in; a client disconnect provably stops the model call (found in testing: before this, it kept generating) |
+| 2026-10-25 | Publish every local port on 127.0.0.1 only | The API has no authentication until Phase 6 and Langfuse holds prompts and answers; nothing should be reachable from other devices on the network |

@@ -28,6 +28,8 @@ Then:
 - API docs: http://localhost:8000/docs
 - Langfuse: http://localhost:3000. Sign in with `LF_ADMIN_EMAIL` / `LF_ADMIN_PASSWORD` from `.env`.
 
+All ports are bound to `127.0.0.1`, so the stack is reachable only from your own machine.
+
 ```bash
 curl -s localhost:8000/v1/ask -H 'content-type: application/json' \
   -d '{"question": "What does Applied Materials sell?"}' | python3 -m json.tool

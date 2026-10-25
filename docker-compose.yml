@@ -1,6 +1,7 @@
 # Local stack: the Sentinel API, its Postgres (pgvector), and a self-hosted Langfuse.
-# Secrets come from .env (create it with `make env`). Only these ports reach your machine:
-#   8000 Sentinel API · 3000 Langfuse UI · 9090 Langfuse media store · 127.0.0.1:5433 app database
+# Secrets come from .env (create it with `make env`). Only these ports reach your machine, and
+# only on 127.0.0.1, so other devices on your network can't reach them (the API has no auth yet):
+#   8000 Sentinel API · 3000 Langfuse UI · 9090 Langfuse media store · 5433 app database
 # Langfuse's own Postgres, ClickHouse and Redis stay on the internal network.
 # The Langfuse services follow the official compose file (github.com/langfuse/langfuse, v4).
 
@@ -16,7 +17,7 @@ services:
       LANGFUSE_BASE_URL: http://langfuse-web:3000   # inside the network
       SENTINEL_LANGFUSE_UI_URL: http://localhost:3000  # for links printed to you
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     depends_on:
       db:
         condition: service_healthy
@@ -88,7 +89,7 @@ services:
     restart: unless-stopped
     depends_on: *langfuse-depends-on
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       <<: *langfuse-env
       NEXTAUTH_SECRET: ${LF_NEXTAUTH_SECRET:?run make env}
@@ -132,7 +133,7 @@ services:
       MINIO_ROOT_USER: minio
       MINIO_ROOT_PASSWORD: ${LF_MINIO_PASSWORD:?run make env}
     ports:
-      - "9090:9000"
+      - "127.0.0.1:9090:9000"
     volumes:
       - langfuse_minio_data:/data
     healthcheck:
