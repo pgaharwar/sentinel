@@ -1,0 +1,103 @@
+"""Application settings, loaded from environment variables (prefix ``SENTINEL_``) and ``.env``.
+
+Models are configured per *tier*:
+
+- ``fast``   the cheap model used by default for every step
+- ``strong`` the more capable model, used only where evaluations show ``fast`` falls short
+
+Each tier has its own model id (``<provider>:<model>``, as accepted by LangChain's
+``init_chat_model``) and its own reasoning effort. Switching provider or effort is a config
+change, never a code change.
+"""
+
+from __future__ import annotations
+
+from enum import StrEnum
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ReasoningEffort = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+"""Every effort level any supported provider accepts. Which ones a given model supports is
+checked against its LangChain model profile when the model is built (see ``models.py``)."""
+
+# Provider prefix -> environment variable holding its API key ("" = no key needed).
+PROVIDER_KEY_ENV: dict[str, str] = {
+    "openai": "OPENAI_API_KEY",
+    "anthropic": "ANTHROPIC_API_KEY",
+    "azure_openai": "AZURE_OPENAI_API_KEY",
+    "google_genai": "GOOGLE_API_KEY",
+    "ollama": "",
+    "fake": "",
+}
+
+
+class Tier(StrEnum):
+    FAST = "fast"
+    STRONG = "strong"
+
+
+class Settings(BaseSettings):
+    """All runtime configuration. Secrets (API keys) are read by the provider SDKs directly
+    from their standard environment variables and never stored here."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="SENTINEL_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    env: Literal["dev", "test", "prod"] = "dev"
+    log_level: str = "INFO"
+
+    # Models, one block per tier.
+    fast_model: str = "openai:gpt-6-luna"
+    fast_reasoning_effort: ReasoningEffort | None = "low"
+    strong_model: str = "openai:gpt-6.1-sol"
+    strong_reasoning_effort: ReasoningEffort | None = "medium"
+
+    model_timeout_s: float = Field(default=60.0, gt=0)
+    model_max_retries: int = Field(default=2, ge=0, le=10)
+
+    # Hard cap on graph supersteps per run. LangGraph 1.x defaults to 10,007, which is no cap.
+    recursion_limit: int = Field(default=25, ge=1, le=500)
+
+    database_url: str = "postgresql://sentinel:sentinel@localhost:5433/sentinel"
+
+    tracing_enabled: bool = True
+    # Where *you* open Langfuse. Inside Docker the SDK talks to http://langfuse-web:3000, so
+    # printed trace links are rewritten to this address.
+    langfuse_ui_url: str | None = None
+    # Lets API callers pick the tier / reasoning effort per request (handy while tuning).
+    allow_request_overrides: bool = True
+
+    @field_validator("fast_reasoning_effort", "strong_reasoning_effort", mode="before")
+    @classmethod
+    def _blank_effort_means_model_default(cls, value: object) -> object:
+        return None if value in ("", None) else value
+
+    @field_validator("fast_model", "strong_model")
+    @classmethod
+    def _model_has_provider_prefix(cls, value: str) -> str:
+        provider, sep, name = value.partition(":")
+        if not sep or not provider or not name:
+            raise ValueError("model must look like '<provider>:<model>', e.g. 'openai:gpt-6-luna'")
+        return value
+
+    def model_for(self, tier: Tier) -> str:
+        return self.fast_model if tier is Tier.FAST else self.strong_model
+
+    def effort_for(self, tier: Tier) -> ReasoningEffort | None:
+        return self.fast_reasoning_effort if tier is Tier.FAST else self.strong_reasoning_effort
+
+    def providers(self) -> set[str]:
+        return {self.fast_model.split(":", 1)[0], self.strong_model.split(":", 1)[0]}
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Process-wide settings. Tests call ``get_settings.cache_clear()`` after changing env."""
+    return Settings()
