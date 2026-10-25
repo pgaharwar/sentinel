@@ -602,7 +602,7 @@ services:
     environment:
       SENTINEL_DATABASE_URL: postgresql://sentinel:${SENTINEL_DB_PASSWORD}@db:5432/sentinel
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     depends_on:
       db:
         condition: service_healthy
