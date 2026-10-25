@@ -206,9 +206,11 @@ uv sync && uv run ruff --version && uv run mypy --version
 ```python
 ReasoningEffort = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 
+
 class Tier(StrEnum):
     FAST = "fast"
     STRONG = "strong"
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="SENTINEL_", env_file=".env", extra="ignore")
@@ -219,6 +221,7 @@ class Settings(BaseSettings):
     strong_reasoning_effort: ReasoningEffort | None = "medium"
     recursion_limit: int = Field(default=25, ge=1, le=500)
     ...
+
 
 @lru_cache
 def get_settings() -> Settings:
@@ -246,9 +249,9 @@ uv run python -c "from sentinel.config import get_settings; s = get_settings(); 
    kwargs = {"timeout": spec.timeout_s, "max_retries": spec.max_retries}
    if spec.reasoning_effort is not None:
        kwargs["reasoning_effort"] = spec.reasoning_effort
-   model = init_chat_model(spec.model, **kwargs)        # "openai:gpt-6-luna" -> ChatOpenAI
+   model = init_chat_model(spec.model, **kwargs)  # "openai:gpt-6-luna" -> ChatOpenAI
 
-   levels = supported_efforts(model)                     # from the model's LangChain profile
+   levels = supported_efforts(model)  # from the model's LangChain profile
    if spec.reasoning_effort is not None and levels and spec.reasoning_effort not in levels:
        raise ModelConfigError(...)
    ```
@@ -299,12 +302,12 @@ used).
 **Do:** write [`tests/conftest.py`](https://github.com/pgaharwar/sentinel/blob/78497a91fad8f9e98354e3c58fac584590b4ba1e/tests/conftest.py), [`tests/test_config.py`](https://github.com/pgaharwar/sentinel/blob/78497a91fad8f9e98354e3c58fac584590b4ba1e/tests/test_config.py) and [`tests/test_models.py`](https://github.com/pgaharwar/sentinel/blob/78497a91fad8f9e98354e3c58fac584590b4ba1e/tests/test_models.py). The core of `conftest.py`:
 
 ```python
-@pytest.fixture(autouse=True)          # runs around every test automatically
+@pytest.fixture(autouse=True)  # runs around every test automatically
 def fake_models(monkeypatch):
     monkeypatch.setenv("SENTINEL_FAST_MODEL", "fake:fast")
     monkeypatch.setenv("SENTINEL_STRONG_MODEL", "fake:strong")
     monkeypatch.setenv("SENTINEL_TRACING_ENABLED", "false")
-    get_settings.cache_clear()         # settings are cached; re-read the new env
+    get_settings.cache_clear()  # settings are cached; re-read the new env
     build_chat_model.cache_clear()
     yield
 ```
@@ -324,21 +327,24 @@ the caches matters because `get_settings` and `build_chat_model` are memoised.
 
 ```python
 # state.py
-class AskState(MessagesState):          # a "messages" list with an append reducer
+class AskState(MessagesState):  # a "messages" list with an append reducer
     """Phase 1 state: just the conversation."""
 
+
 @dataclass(frozen=True)
-class RunContext:                       # fixed for one run, never stored in state
+class RunContext:  # fixed for one run, never stored in state
     user_id: str = "anonymous"
     tier: Tier = Tier.FAST
     reasoning_effort: ReasoningEffort | None = None
+
 
 # ask.py
 async def respond(state: AskState, runtime: Runtime[RunContext]) -> dict[str, Any]:
     ctx = runtime.context or RunContext()
     model = get_chat_model(ctx.tier, reasoning_effort=ctx.reasoning_effort)
     reply = await model.ainvoke([SystemMessage(SYSTEM_PROMPT), *state["messages"]])
-    return {"messages": [reply]}         # a partial update; the reducer appends it
+    return {"messages": [reply]}  # a partial update; the reducer appends it
+
 
 def build_ask_graph():
     builder = StateGraph(AskState, context_schema=RunContext)
@@ -468,10 +474,10 @@ response. All the logic lives in the graph.
 async def lifespan(app: FastAPI):
     settings = get_settings()
     for tier in Tier:
-        get_chat_model(tier, settings=settings)    # a bad model or effort fails at startup
-    app.state.ask_graph = build_ask_graph()        # build the graph once, reuse it per request
+        get_chat_model(tier, settings=settings)  # a bad model or effort fails at startup
+    app.state.ask_graph = build_ask_graph()  # build the graph once, reuse it per request
     yield
-    flush_traces(settings)                         # send buffered traces on shutdown
+    flush_traces(settings)  # send buffered traces on shutdown
 ```
 
 It also adds a middleware that gives every request an `x-request-id`.
