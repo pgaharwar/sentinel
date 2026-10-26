@@ -45,3 +45,8 @@ def test_model_needs_provider_prefix(monkeypatch: pytest.MonkeyPatch, bad: str) 
     monkeypatch.setenv("SENTINEL_FAST_MODEL", bad)
     with pytest.raises(ValidationError):
         Settings(_env_file=None)
+
+
+def test_coverage_is_a_comma_separated_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SENTINEL_COVERAGE", " nvda, AMD,nvda ,")
+    assert Settings(_env_file=None).coverage == ["NVDA", "AMD"]  # cleaned and de-duplicated

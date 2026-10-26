@@ -1,13 +1,14 @@
 # Sentinel
 
-A financial research agent built on LangGraph. It answers questions about a watchlist of
+A financial research agent built on LangGraph. It answers questions about public
 companies through an API, will run research on its own on a schedule or when events fire, and
 will expose its tools as an MCP server.
 
 **Status:** Phase 2 of 10: a tool-calling research agent over SEC EDGAR and Finnhub data. See [`DESIGN.md`](DESIGN.md) for the architecture and
 roadmap, and [`CLAUDE.md`](CLAUDE.md) for contribution rules.
 
-Initial corpus: META, GOOGL, NVDA, TSLA, SPCX, MU, AMD, AMAT.
+The tools work for any company that files with the SEC. Coverage (companies followed closely,
+and whose filings will be searchable): META, GOOGL, NVDA, TSLA, SPCX, MU, AMD, AMAT.
 
 ## Quick start
 
@@ -58,6 +59,7 @@ All settings are environment variables (see [`.env.example`](.env.example)).
 | `SENTINEL_SEC_USER_AGENT` | | Required by SEC EDGAR: your name and email |
 | `SENTINEL_DATA_TIMEOUT_S` | `15` | Timeout per data-source request (retried twice on network errors, 429 and 5xx) |
 | `FINNHUB_API_KEY` | | Finnhub key for quotes and profiles (free tier) |
+| `SENTINEL_COVERAGE` | the 8 above | Comma-separated tickers followed closely (named in the agent prompt; Phase 3 indexes their filings) |
 | `SENTINEL_ALLOW_REQUEST_OVERRIDES` | `true` | Let API callers choose `tier` / `reasoning_effort` per request (must be `false` in prod) |
 | `SENTINEL_DATABASE_URL` | local Postgres | App database (pgvector) |
 | `SENTINEL_TRACING_ENABLED` | `true` | Send traces to Langfuse when its keys are set |
@@ -99,7 +101,9 @@ results, and answers with the period and source of every figure. Tools:
 | `get_financials` | Revenue, gross profit, operating and net income, EPS, R&D, cash flow, capex, cash; annual or quarterly | SEC XBRL company facts (cached 6 h) |
 | `list_sec_filings` | Recent 10-K / 10-Q / 8-K with links | SEC submissions (cached 30 min) |
 
-A tool that fails (source down, missing key, ticker not covered) returns an error message to
+Tickers are cleaned up (`nvda`, `$NVDA`, `brk-b`) and SEC tools find the company's CIK in the
+SEC's ticker file (cached for a day). A tool that fails (source down, missing key, unknown
+ticker) returns an error message to
 the model instead of crashing the run, so the answer says what is missing. After
 `SENTINEL_MAX_TOOL_ROUNDS` rounds the model must answer with what it has.
 

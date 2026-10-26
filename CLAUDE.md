@@ -74,7 +74,7 @@ src/sentinel/
   models.py          chat model factory, effort validation, fake model
   observability.py   Langfuse tracing, run config, logging
   db.py              Postgres access
-  data/              data sources: http.py (retries, cache), edgar.py, finnhub.py, watchlist.py
+  data/              data sources: http.py (retries, cache), edgar.py, finnhub.py, companies.py
   tools.py           agent tools (return JSON or "Error: ..." text, never raise)
   graphs/            LangGraph graphs (state.py holds state + RunContext; ask.py is the agent)
   api/               FastAPI app, routes, schemas

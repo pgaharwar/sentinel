@@ -19,19 +19,21 @@ from datetime import date
 from typing import Any, Literal
 
 from sentinel.config import Settings
+from sentinel.data.companies import Company
 from sentinel.data.http import DataSourceError, MinInterval, TTLCache, get_json
 from sentinel.data.numbers import per_share, usd
-from sentinel.data.watchlist import Company
 
 Period = Literal["annual", "quarterly"]
 
 API = "https://data.sec.gov"
 ARCHIVES = "https://www.sec.gov/Archives/edgar/data"
+TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 
 rate_limit = MinInterval(0.12)  # SEC allows 10 requests a second; stay a little under
 cache = TTLCache()
 FACTS_TTL_S = 6 * 3600  # new filings arrive a few times a quarter
 FILINGS_TTL_S = 30 * 60
+TICKERS_TTL_S = 24 * 3600  # new listings are rare
 
 # metric -> (unit, is a point in time (balance sheet) rather than a period, concepts by preference)
 METRICS: dict[str, tuple[str, bool, list[str]]] = {
@@ -57,13 +59,39 @@ def filing_index_url(cik: int, accession: str) -> str:
     return f"{ARCHIVES}/{cik}/{accession.replace('-', '')}/{accession}-index.htm"
 
 
+async def lookup_company(ticker: str, settings: Settings) -> Company:
+    """Find a company by (normalised) ticker in the SEC's ticker file, e.g. "BRK.B"."""
+
+    async def fetch() -> dict[str, Company]:
+        rows = await _get(TICKERS_URL, settings)  # {"0": {"cik_str": 1045810, "ticker": ...}}
+        companies = {}
+        for row in rows.values():
+            if isinstance(row, dict) and row.get("ticker") and row.get("cik_str"):
+                symbol = str(row["ticker"]).upper().replace("-", ".")
+                companies[symbol] = Company(
+                    symbol, str(row.get("title", symbol)), int(row["cik_str"])
+                )
+        if not companies:
+            raise DataSourceError("SEC EDGAR returned an empty ticker list")
+        return companies
+
+    companies: dict[str, Company] = await cache.get_or_fetch("tickers", TICKERS_TTL_S, fetch)
+    company = companies.get(ticker)
+    if company is None:
+        raise DataSourceError(
+            f"{ticker} is not in the SEC's list of company tickers "
+            "(funds and companies that don't file with the SEC aren't available)"
+        )
+    return company
+
+
 async def financials(
     company: Company, period: Period, limit: int, settings: Settings
 ) -> list[dict[str, Any]]:
     """Key figures for the latest `limit` fiscal years or quarters, newest first."""
 
     async def fetch() -> dict[str, list[dict[str, Any]]]:
-        facts = await _get(f"/api/xbrl/companyfacts/CIK{company.cik:010d}.json", settings)
+        facts = await _get(f"{API}/api/xbrl/companyfacts/CIK{company.cik:010d}.json", settings)
         # Cache the small extracted tables, not the raw document (several MB per company).
         return {p: extract_financials(facts, company.cik, p) for p in ("annual", "quarterly")}
 
@@ -81,7 +109,7 @@ async def recent_filings(
 
     async def fetch() -> list[dict[str, Any]]:
         return parse_filings(
-            await _get(f"/submissions/CIK{company.cik:010d}.json", settings), company.cik
+            await _get(f"{API}/submissions/CIK{company.cik:010d}.json", settings), company.cik
         )
 
     filings: list[dict[str, Any]] = await cache.get_or_fetch(
@@ -95,14 +123,14 @@ async def recent_filings(
     return matches[:limit]
 
 
-async def _get(path: str, settings: Settings) -> Any:
+async def _get(url: str, settings: Settings) -> Any:
     if not settings.sec_user_agent:
         raise DataSourceError(
             "SEC EDGAR is not configured: set SENTINEL_SEC_USER_AGENT to your name and email"
         )
     await rate_limit.wait()
     return await get_json(
-        API + path,
+        url,
         source="SEC EDGAR",
         headers={"User-Agent": settings.sec_user_agent},
         timeout_s=settings.data_timeout_s,

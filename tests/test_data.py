@@ -1,4 +1,4 @@
-"""Data sources: the HTTP helper, the watchlist, EDGAR parsing and Finnhub, all offline."""
+"""Data sources: the HTTP helper, tickers, EDGAR parsing and Finnhub, all offline."""
 
 from __future__ import annotations
 
@@ -10,10 +10,18 @@ import pytest
 from fakes import Outcomes, mock_transport
 from sentinel.config import get_settings
 from sentinel.data import edgar, finnhub, http
+from sentinel.data.companies import Company, normalize_ticker
 from sentinel.data.http import DataSourceError, MinInterval, TTLCache, get_json
-from sentinel.data.watchlist import WATCHLIST, resolve
 
-NVDA = WATCHLIST["NVDA"]
+NVDA = Company("NVDA", "NVIDIA CORP", 1045810)
+
+# The SEC ticker file's real shape (abridged).
+SEC_TICKERS = {
+    "0": {"cik_str": 1045810, "ticker": "NVDA", "title": "NVIDIA CORP"},
+    "1": {"cik_str": 320193, "ticker": "AAPL", "title": "Apple Inc."},
+    "2": {"cik_str": 1067983, "ticker": "BRK-B", "title": "BERKSHIRE HATHAWAY INC"},
+    "3": {"cik_str": 1181412, "ticker": "SPCX", "title": "Space Exploration Technologies Corp"},
+}
 
 
 def fact(start: str | None, end: str, val: float, form: str, filed: str, accn: str) -> dict:
@@ -244,15 +252,40 @@ async def test_min_interval_spaces_out_calls() -> None:
     assert time.monotonic() - started >= 0.09  # 3 calls -> at least 2 gaps
 
 
-# --- watchlist ---------------------------------------------------------------------------
+# --- tickers -------------------------------------------------------------------------------
 
 
-def test_resolve_accepts_common_spellings() -> None:
-    assert resolve(" nvda ").ticker == "NVDA"
-    assert resolve("$AMD").ticker == "AMD"
-    assert resolve("GOOG").ticker == "GOOGL"
-    with pytest.raises(DataSourceError, match=r"not on the watchlist\. Covered tickers: META"):
-        resolve("AAPL")
+def test_normalize_ticker() -> None:
+    assert normalize_ticker(" nvda ") == "NVDA"
+    assert normalize_ticker("$AMD") == "AMD"
+    assert normalize_ticker("brk-b") == "BRK.B"
+    for bad in ("", "Apple Inc", "NVDA; DROP", "TOOLONGTICKER"):
+        with pytest.raises(DataSourceError, match="doesn't look like a stock ticker"):
+            normalize_ticker(bad)
+
+
+async def test_lookup_company_uses_the_sec_ticker_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[httpx.Request] = []
+    monkeypatch.setattr(
+        http, "transport", mock_transport({"/files/company_tickers.json": SEC_TICKERS}, sent)
+    )
+    settings = get_settings()
+    assert await edgar.lookup_company("AAPL", settings) == Company("AAPL", "Apple Inc.", 320193)
+    assert (await edgar.lookup_company("BRK.B", settings)).cik == 1067983
+    assert (await edgar.lookup_company("SPCX", settings)).cik == 1181412
+    with pytest.raises(DataSourceError, match="ZZZZ is not in the SEC's list"):
+        await edgar.lookup_company("ZZZZ", settings)
+    assert len(sent) == 1  # one download serves every lookup for a day
+    assert sent[0].url.host == "www.sec.gov"
+    assert sent[0].headers["User-Agent"] == "Sentinel tests tests@example.com"
+
+
+async def test_an_empty_ticker_file_is_an_error_not_cached(monkeypatch: pytest.MonkeyPatch) -> None:
+    routes = {"/files/company_tickers.json": Outcomes([{}, SEC_TICKERS])}
+    monkeypatch.setattr(http, "transport", mock_transport(routes))
+    with pytest.raises(DataSourceError, match="empty ticker list"):
+        await edgar.lookup_company("NVDA", get_settings())
+    assert (await edgar.lookup_company("NVDA", get_settings())).cik == 1045810
 
 
 # --- EDGAR parsing -------------------------------------------------------------------------
@@ -349,7 +382,7 @@ async def test_quote_uses_a_header_not_the_url(monkeypatch: pytest.MonkeyPatch) 
         "t": 1761336000,
     }
     monkeypatch.setattr(http, "transport", mock_transport({"/api/v1/quote": q}, sent))
-    result = await finnhub.quote(NVDA, get_settings())
+    result = await finnhub.quote("NVDA", get_settings())
     assert result["price"] == 190.5
     assert result["as_of"] == "2025-10-24T20:00+00:00"
     assert sent[0].headers["X-Finnhub-Token"] == "test-finnhub-key"
@@ -362,9 +395,9 @@ async def test_unknown_symbol_zeros_mean_no_quote(monkeypatch: pytest.MonkeyPatc
         http, "transport", mock_transport({"/api/v1/quote": zeros, "/api/v1/stock/profile2": {}})
     )
     with pytest.raises(DataSourceError, match="no quote"):
-        await finnhub.quote(NVDA, get_settings())
+        await finnhub.quote("NVDA", get_settings())
     with pytest.raises(DataSourceError, match="no profile"):
-        await finnhub.profile(NVDA, get_settings())
+        await finnhub.profile("NVDA", get_settings())
 
 
 async def test_profile_formats_market_cap(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -378,7 +411,7 @@ async def test_profile_formats_market_cap(monkeypatch: pytest.MonkeyPatch) -> No
         "weburl": "https://www.nvidia.com/",
     }
     monkeypatch.setattr(http, "transport", mock_transport({"/api/v1/stock/profile2": p}))
-    result = await finnhub.profile(NVDA, get_settings())
+    result = await finnhub.profile("NVDA", get_settings())
     assert result["market_cap"] == "$4.63T"
     assert result["shares_outstanding_millions"] == 24300.2
 
@@ -386,4 +419,4 @@ async def test_profile_formats_market_cap(monkeypatch: pytest.MonkeyPatch) -> No
 async def test_finnhub_requires_a_key(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FINNHUB_API_KEY", " ")
     with pytest.raises(DataSourceError, match="FINNHUB_API_KEY"):
-        await finnhub.quote(NVDA, get_settings())
+        await finnhub.quote("NVDA", get_settings())

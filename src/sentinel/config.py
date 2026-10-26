@@ -15,10 +15,10 @@ from __future__ import annotations
 import logging
 from enum import StrEnum
 from functools import lru_cache
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import Field, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 ReasoningEffort = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 """Every effort level any supported provider accepts. Which ones a given model supports is
@@ -70,6 +70,20 @@ class Settings(BaseSettings):
     # Agent loop: at most this many rounds of tool calls per question, then it must answer.
     max_tool_rounds: int = Field(default=6, ge=1, le=20)
 
+    # Companies followed closely: named in the agent's prompt, and (Phase 3) the ones whose
+    # filings are indexed for search. Any other SEC-registered ticker still works with the tools.
+    # Comma-separated in the environment: SENTINEL_COVERAGE=NVDA,AMD
+    coverage: Annotated[list[str], NoDecode] = [
+        "META",
+        "GOOGL",
+        "NVDA",
+        "TSLA",
+        "SPCX",
+        "MU",
+        "AMD",
+        "AMAT",
+    ]
+
     # Data sources. SEC EDGAR requires a User-Agent naming you and a contact email
     # ("Sentinel research you@example.com"); requests without one are blocked.
     sec_user_agent: str | None = None
@@ -88,6 +102,16 @@ class Settings(BaseSettings):
     @classmethod
     def _blank_effort_means_model_default(cls, value: object) -> object:
         return None if value in ("", None) else value
+
+    @field_validator("coverage", mode="before")
+    @classmethod
+    def _split_coverage(cls, value: object) -> object:
+        if isinstance(value, str):
+            value = value.split(",")
+        if isinstance(value, list):
+            tickers = [str(t).strip().upper() for t in value if str(t).strip()]
+            return list(dict.fromkeys(tickers))  # drop duplicates, keep order
+        return value
 
     @field_validator("sec_user_agent", mode="before")
     @classmethod

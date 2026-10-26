@@ -14,7 +14,6 @@ from typing import Any
 from sentinel.config import Settings
 from sentinel.data.http import DataSourceError, TTLCache, get_json
 from sentinel.data.numbers import usd
-from sentinel.data.watchlist import Company
 
 API = "https://finnhub.io/api/v1"
 
@@ -23,13 +22,13 @@ QUOTE_TTL_S = 30
 PROFILE_TTL_S = 24 * 3600
 
 
-async def quote(company: Company, settings: Settings) -> dict[str, Any]:
+async def quote(ticker: str, settings: Settings) -> dict[str, Any]:
     async def fetch() -> dict[str, Any]:
-        q = await _get("/quote", company.ticker, settings)
+        q = await _get("/quote", ticker, settings)
         if not isinstance(q, dict) or not q.get("c") or not q.get("t"):
-            raise DataSourceError(f"Finnhub has no quote for {company.ticker}")
+            raise DataSourceError(f"Finnhub has no quote for {ticker}")
         return {
-            "ticker": company.ticker,
+            "ticker": ticker,
             "price": q["c"],
             "change": q.get("d"),
             "change_percent": q.get("dp"),
@@ -41,19 +40,19 @@ async def quote(company: Company, settings: Settings) -> dict[str, Any]:
             "source": "Finnhub",
         }
 
-    result: dict[str, Any] = await cache.get_or_fetch(f"quote:{company.ticker}", QUOTE_TTL_S, fetch)
+    result: dict[str, Any] = await cache.get_or_fetch(f"quote:{ticker}", QUOTE_TTL_S, fetch)
     return result
 
 
-async def profile(company: Company, settings: Settings) -> dict[str, Any]:
+async def profile(ticker: str, settings: Settings) -> dict[str, Any]:
     async def fetch() -> dict[str, Any]:
-        p = await _get("/stock/profile2", company.ticker, settings)
+        p = await _get("/stock/profile2", ticker, settings)
         if not isinstance(p, dict) or not p.get("name"):
-            raise DataSourceError(f"Finnhub has no profile for {company.ticker}")
+            raise DataSourceError(f"Finnhub has no profile for {ticker}")
         market_cap = p.get("marketCapitalization")  # in millions of USD
         shares = p.get("shareOutstanding")  # in millions
         return {
-            "ticker": company.ticker,
+            "ticker": ticker,
             "name": p["name"],
             "exchange": p.get("exchange"),
             "industry": p.get("finnhubIndustry"),
@@ -64,9 +63,7 @@ async def profile(company: Company, settings: Settings) -> dict[str, Any]:
             "source": "Finnhub",
         }
 
-    result: dict[str, Any] = await cache.get_or_fetch(
-        f"profile:{company.ticker}", PROFILE_TTL_S, fetch
-    )
+    result: dict[str, Any] = await cache.get_or_fetch(f"profile:{ticker}", PROFILE_TTL_S, fetch)
     return result
 
 

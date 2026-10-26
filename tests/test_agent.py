@@ -53,8 +53,28 @@ async def test_tool_returns_json(finnhub_up: None) -> None:
 
 
 async def test_tool_errors_come_back_as_text_not_exceptions() -> None:
-    result = await get_stock_quote.ainvoke({"ticker": "AAPL"})
-    assert result.startswith("Error: 'AAPL' is not on the watchlist")
+    result = await get_stock_quote.ainvoke({"ticker": "Apple Inc"})
+    assert result == "Error: 'Apple Inc' doesn't look like a stock ticker"
+
+
+async def test_sec_tools_work_for_any_listed_company(monkeypatch: pytest.MonkeyPatch) -> None:
+    tickers = {"0": {"cik_str": 320193, "ticker": "AAPL", "title": "Apple Inc."}}
+    subs = {
+        "filings": {
+            "recent": {
+                "form": ["10-K"],
+                "accessionNumber": ["0000320193-25-000079"],
+                "filingDate": ["2025-10-31"],
+                "primaryDocument": ["aapl-20250927.htm"],
+            }
+        }
+    }
+    routes = {"/files/company_tickers.json": tickers, "/submissions/CIK0000320193.json": subs}
+    monkeypatch.setattr(http, "transport", mock_transport(routes))
+    filings = json.loads(await list_sec_filings.ainvoke({"ticker": "aapl"}))
+    assert filings[0]["url"].endswith("/320193/000032019325000079/aapl-20250927.htm")
+    missing = await list_sec_filings.ainvoke({"ticker": "ZZZZ"})
+    assert missing.startswith("Error: ZZZZ is not in the SEC's list")
 
 
 async def test_unexpected_tool_failure_is_logged_and_hidden(
@@ -107,9 +127,10 @@ async def test_agent_calls_tools_then_answers(
         "AIMessage",
     ]
     assert messages[-1].text == "NVDA trades at $190.50 (Finnhub)."
-    # The model saw both tool results, and its system prompt lists the watchlist.
+    # The model saw both tool results, and its system prompt lists the coverage.
     second_call = model.calls[1]
-    assert isinstance(second_call[0], SystemMessage) and "NVDA: NVIDIA" in second_call[0].text
+    assert isinstance(second_call[0], SystemMessage)
+    assert "(coverage): META, GOOGL, NVDA, TSLA, SPCX, MU, AMD, AMAT." in second_call[0].text
     assert sum(isinstance(m, ToolMessage) for m in second_call) == 2
 
 
@@ -119,7 +140,7 @@ async def test_tool_round_cap_forces_an_answer(monkeypatch: pytest.MonkeyPatch) 
 
     get_settings.cache_clear()
     keeps_asking = [
-        AIMessage("", tool_calls=[tool_call("get_stock_quote", f"c{i}", ticker="AAPL")])
+        AIMessage("", tool_calls=[tool_call("get_stock_quote", f"c{i}", ticker="not a ticker")])
         for i in range(2)
     ]
     model = use_model(monkeypatch, *keeps_asking, AIMessage("Here is what I could find."))
@@ -181,7 +202,7 @@ def test_stream_sends_tool_events(monkeypatch: pytest.MonkeyPatch, finnhub_up: N
             "",
             tool_calls=[
                 tool_call("get_stock_quote", "c1", ticker="NVDA"),
-                tool_call("get_stock_quote", "c2", ticker="AAPL"),
+                tool_call("get_stock_quote", "c2", ticker="Apple Inc"),
             ],
         ),
         AIMessage("NVDA is at $190.50; AAPL is not covered."),
@@ -194,7 +215,7 @@ def test_stream_sends_tool_events(monkeypatch: pytest.MonkeyPatch, finnhub_up: N
     events = [block.split("\n") for block in raw.strip().split("\n\n")]
     tool_events = [json.loads(e[1][6:]) for e in events if e[0] == "event: tool"]
     assert sorted(tool_events, key=lambda e: e["ok"]) == [
-        {"name": "get_stock_quote", "ok": False},  # AAPL: not on the watchlist
+        {"name": "get_stock_quote", "ok": False},  # "Apple Inc" is not a ticker
         {"name": "get_stock_quote", "ok": True},
     ]
     assert "event: token" in raw
