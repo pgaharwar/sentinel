@@ -1702,6 +1702,7 @@ source = { editable = "." }
 dependencies = [
     { name = "anyio" },
     { name = "fastapi" },
+    { name = "httpx" },
     { name = "langchain" },
     { name = "langchain-anthropic" },
     { name = "langchain-core" },
@@ -1728,6 +1729,7 @@ dev = [
 requires-dist = [
     { name = "anyio", specifier = ">=4.9,<5" },
     { name = "fastapi", specifier = ">=0.162,<1" },
+    { name = "httpx", specifier = ">=0.28,<1" },
     { name = "langchain", specifier = ">=1.4,<1.5" },
     { name = "langchain-anthropic", specifier = ">=1.7,<2" },
     { name = "langchain-core", specifier = ">=1.7,<2" },

@@ -67,6 +67,14 @@ class Settings(BaseSettings):
     # Hard cap on graph supersteps per run. LangGraph 1.x defaults to 10,007, which is no cap.
     recursion_limit: int = Field(default=25, ge=1, le=500)
 
+    # Agent loop: at most this many rounds of tool calls per question, then it must answer.
+    max_tool_rounds: int = Field(default=6, ge=1, le=20)
+
+    # Data sources. SEC EDGAR requires a User-Agent naming you and a contact email
+    # ("Sentinel research you@example.com"); requests without one are blocked.
+    sec_user_agent: str | None = None
+    data_timeout_s: float = Field(default=15.0, gt=0)
+
     database_url: str = "postgresql://sentinel:sentinel@localhost:5433/sentinel"
 
     tracing_enabled: bool = True
@@ -80,6 +88,11 @@ class Settings(BaseSettings):
     @classmethod
     def _blank_effort_means_model_default(cls, value: object) -> object:
         return None if value in ("", None) else value
+
+    @field_validator("sec_user_agent", mode="before")
+    @classmethod
+    def _blank_is_unset(cls, value: object) -> object:
+        return None if isinstance(value, str) and not value.strip() else value
 
     @field_validator("log_level")
     @classmethod
@@ -96,6 +109,17 @@ class Settings(BaseSettings):
         if not sep or not provider or not name:
             raise ValueError("model must look like '<provider>:<model>', e.g. 'openai:gpt-6-luna'")
         return value
+
+    @model_validator(mode="after")
+    def _tool_rounds_fit_the_step_limit(self) -> Settings:
+        # Each tool round is two graph steps (model, tools), plus the final answer.
+        needed = 2 * self.max_tool_rounds + 1
+        if self.recursion_limit < needed:
+            raise ValueError(
+                f"SENTINEL_RECURSION_LIMIT ({self.recursion_limit}) is too low for "
+                f"SENTINEL_MAX_TOOL_ROUNDS ({self.max_tool_rounds}); it needs at least {needed}"
+            )
+        return self
 
     @model_validator(mode="after")
     def _production_is_safe(self) -> Settings:

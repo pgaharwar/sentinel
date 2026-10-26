@@ -31,14 +31,21 @@ Non-goals: personalised investment advice, trade execution.
 All three entry points are thin layers over the same graphs, so every guardrail, trace and test
 applies to all of them.
 
-### Current state (Phase 1)
+### Current state (Phase 2)
 
 ```
-START -> respond -> END
+START -> agent --(tool calls?)--> tools -> agent -> ... -> END
 ```
 
-`respond` calls the configured model with a system prompt that rules out personalised advice.
-The API exposes it as `/v1/ask` (JSON) and `/v1/ask/stream` (Server-Sent Events).
+`agent` calls the configured model with the tools bound; `tools` (LangGraph's `ToolNode`) runs
+the requested tools in parallel. The loop is hand-written rather than LangChain's prebuilt
+`create_agent`, so the later phases (supervisor, compliance, approval) extend a graph we
+already understand. The API exposes it as `/v1/ask` (JSON) and `/v1/ask/stream` (SSE).
+
+Data layer (`src/sentinel/data/`): small async clients for SEC EDGAR and Finnhub on one HTTP
+helper (timeouts, retries on network errors, 429 and 5xx, a 10-requests-a-second gap for the
+SEC, an in-memory TTL cache). Numbers in reported results come from XBRL facts, never from
+model memory or RAG text.
 
 ### Target graph (Phases 4 to 7)
 
@@ -58,7 +65,8 @@ The API exposes it as `/v1/ask` (JSON) and `/v1/ask/stream` (Server-Sent Events)
 | Streaming | FastAPI's native SSE (`EventSourceResponse`), with automatic 15 s keep-alive pings. Request validation runs in a dependency, so errors are real HTTP statuses, never a 200 stream with an error inside. The graph runs in its own task (`routes._detached`): Starlette's disconnect cancellation is sticky (anyio) and would otherwise cancel LangGraph's cleanup and leave the model call running. A regression test covers it. |
 | Simplicity | Prefer the simplest, most readable code that handles real edge cases (cost, failures, disconnects) over stylistic polish. See "Code style" in `CLAUDE.md`. |
 | Production | `SENTINEL_ENV=prod` fails startup on unsafe settings (fake models, no tracing, request overrides on) and logs JSON. Checks live in `Settings` (one validator) and the app lifespan, nowhere else. |
-| Testing | Unit tests use `fake:` models (deterministic echo, supports streaming). No network in tests. |
+| Testing | Unit tests use `fake:` models (deterministic echo, supports streaming) or a scripted tool-calling model. Data sources answer from recorded-format responses via `httpx.MockTransport`; any real network call fails the test. |
+| Tools | Tools return compact JSON, or an `Error: ...` string the model can explain; they never raise. Money is pre-formatted (`$60.92B`) because models misread long digit strings. Tool rounds are capped; the last turn binds tools with `tool_choice="none"` (Anthropic: `{"type": "none"}`), since providers reject tool-call history without tool definitions. |
 | Secrets | Environment only. `.env` is generated locally by `scripts/init_env.py` and git-ignored. |
 
 ## Stack
@@ -78,8 +86,8 @@ The API exposes it as `/v1/ask` (JSON) and `/v1/ask/stream` (Server-Sent Events)
 
 | Phase | Scope | Status |
 | --- | --- | --- |
-| 1 | Foundation: config, model tiers with reasoning effort, minimal graph, API with streaming, Langfuse, Docker Compose, CI | In progress |
-| 2 | First agent: tool-calling loop with Finnhub and EDGAR company-facts tools | Planned |
+| 1 | Foundation: config, model tiers with reasoning effort, minimal graph, API with streaming, Langfuse, Docker Compose, CI | Done |
+| 2 | First agent: tool-calling loop with Finnhub and EDGAR company-facts tools | Done |
 | 3 | RAG over filings: ingestion, hybrid search, reranking, citations, agentic RAG subgraph | Planned |
 | 4 | Memory and context: Postgres checkpointer, long-term store, history trimming | Planned |
 | 5 | Supervisor and subagents (`Command`, `Send`) | Planned |
@@ -103,3 +111,5 @@ The API exposes it as `/v1/ask` (JSON) and `/v1/ask/stream` (Server-Sent Events)
 | 2026-10-24 | SSE via FastAPI's `EventSourceResponse`; graph streamed from a detached task | Less code, keep-alive pings built in; a client disconnect provably stops the model call (found in testing: before this, it kept generating) |
 | 2026-10-25 | Publish every local port on 127.0.0.1 only | The API has no authentication until Phase 6 and Langfuse holds prompts and answers; nothing should be reachable from other devices on the network |
 | 2026-10-25 | Production checks at startup instead of runtime checks | A misconfigured deploy should fail its health check and never serve traffic; development keeps the convenient defaults |
+| 2026-10-25 | Hand-written agent loop (`agent` + `ToolNode`) instead of `create_agent` | Same few lines, but every step is visible and the graph grows into the supervisor design without swapping abstractions |
+| 2026-10-25 | Numbers from XBRL company facts, dedupe by latest filing, ~3-month periods only for quarters | Comparatives and year-to-date figures otherwise produce wrong "quarterly" numbers |

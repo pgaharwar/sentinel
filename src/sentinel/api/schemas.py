@@ -28,6 +28,7 @@ class AskResponse(BaseModel):
     tier: Tier
     reasoning_effort: ReasoningEffort | None
     usage: Usage
+    tools_used: list[str] = Field(default_factory=list, description="Tools called, in order")
     latency_ms: float
     trace_id: str | None = None
 

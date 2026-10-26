@@ -1,0 +1,203 @@
+"""The research agent: tools, the tool-calling loop, its limits, and the API around it."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+
+from fakes import ScriptedChatModel, mock_transport, tool_call
+from sentinel.api.app import create_app
+from sentinel.data import http
+from sentinel.graphs import ask
+from sentinel.graphs.ask import build_ask_graph, no_tool_choice, tool_rounds
+from sentinel.tools import get_financials, get_stock_quote, list_sec_filings
+
+QUOTE = {
+    "c": 190.5,
+    "d": 2.1,
+    "dp": 1.11,
+    "h": 191.0,
+    "l": 187.2,
+    "o": 188.0,
+    "pc": 188.4,
+    "t": 1761336000,
+}
+PROFILE = {
+    "name": "Advanced Micro Devices Inc",
+    "exchange": "NASDAQ",
+    "marketCapitalization": 410000.0,
+}
+
+
+@pytest.fixture
+def finnhub_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    routes = {"/api/v1/quote": QUOTE, "/api/v1/stock/profile2": PROFILE}
+    monkeypatch.setattr(http, "transport", mock_transport(routes))
+
+
+def use_model(monkeypatch: pytest.MonkeyPatch, *replies: AIMessage) -> ScriptedChatModel:
+    model = ScriptedChatModel(replies=list(replies))
+    monkeypatch.setattr(ask, "get_chat_model", lambda *a, **k: model)
+    return model
+
+
+# --- tools -----------------------------------------------------------------------------------
+
+
+async def test_tool_returns_json(finnhub_up: None) -> None:
+    result = json.loads(await get_stock_quote.ainvoke({"ticker": "nvda"}))
+    assert result["ticker"] == "NVDA" and result["price"] == 190.5
+
+
+async def test_tool_errors_come_back_as_text_not_exceptions() -> None:
+    result = await get_stock_quote.ainvoke({"ticker": "AAPL"})
+    assert result.startswith("Error: 'AAPL' is not on the watchlist")
+
+
+async def test_unexpected_tool_failure_is_logged_and_hidden(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def boom(request: object) -> None:
+        raise RuntimeError("secret internal detail")
+
+    import httpx
+
+    monkeypatch.setattr(http, "transport", httpx.MockTransport(boom))  # type: ignore[arg-type]
+    result = await list_sec_filings.ainvoke({"ticker": "NVDA"})
+    assert result == "Error: the data source failed unexpectedly"
+    assert "secret internal detail" in caplog.text  # in the logs, not shown to the model
+
+
+def test_tool_schemas_describe_their_arguments() -> None:
+    schema = get_financials.tool_call_schema.model_json_schema()
+    assert set(schema["properties"]) == {"ticker", "period", "periods"}
+    assert schema["properties"]["period"]["enum"] == ["annual", "quarterly"]
+    assert "fiscal years" in schema["properties"]["period"]["description"]
+
+
+# --- the loop ----------------------------------------------------------------------------------
+
+
+async def test_agent_calls_tools_then_answers(
+    monkeypatch: pytest.MonkeyPatch, finnhub_up: None
+) -> None:
+    model = use_model(
+        monkeypatch,
+        AIMessage(
+            "",
+            tool_calls=[
+                tool_call("get_stock_quote", "c1", ticker="NVDA"),
+                tool_call("get_company_profile", "c2", ticker="AMD"),
+            ],
+        ),
+        AIMessage("NVDA trades at $190.50 (Finnhub)."),
+    )
+    result = await build_ask_graph().ainvoke(
+        {"messages": [HumanMessage("NVDA price and AMD profile?")]}, {"recursion_limit": 25}
+    )
+    messages = result["messages"]
+    assert [type(m).__name__ for m in messages] == [
+        "HumanMessage",
+        "AIMessage",
+        "ToolMessage",
+        "ToolMessage",
+        "AIMessage",
+    ]
+    assert messages[-1].text == "NVDA trades at $190.50 (Finnhub)."
+    # The model saw both tool results, and its system prompt lists the watchlist.
+    second_call = model.calls[1]
+    assert isinstance(second_call[0], SystemMessage) and "NVDA: NVIDIA" in second_call[0].text
+    assert sum(isinstance(m, ToolMessage) for m in second_call) == 2
+
+
+async def test_tool_round_cap_forces_an_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SENTINEL_MAX_TOOL_ROUNDS", "2")
+    from sentinel.config import get_settings
+
+    get_settings.cache_clear()
+    keeps_asking = [
+        AIMessage("", tool_calls=[tool_call("get_stock_quote", f"c{i}", ticker="AAPL")])
+        for i in range(2)
+    ]
+    model = use_model(monkeypatch, *keeps_asking, AIMessage("Here is what I could find."))
+    result = await build_ask_graph().ainvoke(
+        {"messages": [HumanMessage("keep looking")]}, {"recursion_limit": 25}
+    )
+    assert result["messages"][-1].text == "Here is what I could find."
+    assert model.tool_choices == [None, None, "none"]  # the last turn may not call tools
+    assert "used all your tool calls" in model.calls[-1][0].text
+
+
+def test_tool_rounds_count_only_the_latest_question() -> None:
+    history = [
+        HumanMessage("first"),
+        AIMessage("", tool_calls=[tool_call("get_stock_quote", ticker="NVDA")]),
+        ToolMessage("{}", tool_call_id="call_1"),
+        AIMessage("answer"),
+        HumanMessage("second"),
+        AIMessage("", tool_calls=[tool_call("get_stock_quote", ticker="MU")]),
+        ToolMessage("{}", tool_call_id="call_1"),
+    ]
+    assert tool_rounds(history) == 1
+
+
+def test_no_tool_choice_per_provider() -> None:
+    assert no_tool_choice("openai:gpt-6-luna") == "none"
+    assert no_tool_choice("anthropic:claude-haiku-5-5") == {"type": "none"}
+
+
+def test_recursion_limit_must_fit_the_tool_rounds() -> None:
+    from pydantic import ValidationError
+
+    from sentinel.config import Settings
+
+    with pytest.raises(ValidationError, match="needs at least 21"):
+        Settings(_env_file=None, max_tool_rounds=10, recursion_limit=20)
+
+
+# --- API -------------------------------------------------------------------------------------
+
+
+def test_ask_reports_tools_used(monkeypatch: pytest.MonkeyPatch, finnhub_up: None) -> None:
+    use_model(
+        monkeypatch,
+        AIMessage("", tool_calls=[tool_call("get_stock_quote", ticker="NVDA")]),
+        AIMessage("NVDA is at $190.50."),
+    )
+    with TestClient(create_app()) as client:
+        r = client.post("/v1/ask", json={"question": "NVDA price?"})
+    assert r.status_code == 200
+    assert r.json()["answer"] == "NVDA is at $190.50."
+    assert r.json()["tools_used"] == ["get_stock_quote"]
+
+
+def test_stream_sends_tool_events(monkeypatch: pytest.MonkeyPatch, finnhub_up: None) -> None:
+    use_model(
+        monkeypatch,
+        AIMessage(
+            "",
+            tool_calls=[
+                tool_call("get_stock_quote", "c1", ticker="NVDA"),
+                tool_call("get_stock_quote", "c2", ticker="AAPL"),
+            ],
+        ),
+        AIMessage("NVDA is at $190.50; AAPL is not covered."),
+    )
+    with (
+        TestClient(create_app()) as client,
+        client.stream("POST", "/v1/ask/stream", json={"question": "NVDA and AAPL prices?"}) as r,
+    ):
+        raw = "".join(r.iter_text())
+    events = [block.split("\n") for block in raw.strip().split("\n\n")]
+    tool_events = [json.loads(e[1][6:]) for e in events if e[0] == "event: tool"]
+    assert sorted(tool_events, key=lambda e: e["ok"]) == [
+        {"name": "get_stock_quote", "ok": False},  # AAPL: not on the watchlist
+        {"name": "get_stock_quote", "ok": True},
+    ]
+    assert "event: token" in raw
+    done = json.loads(events[-1][1][6:])
+    assert events[-1][0] == "event: done"
+    assert done["tools_used"] == ["get_stock_quote", "get_stock_quote"]
