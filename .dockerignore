@@ -13,3 +13,6 @@ scripts
 *.md
 !README.md
 .data
+
+# IDE run configurations
+.run
