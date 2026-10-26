@@ -10,6 +10,7 @@ sections), prints what it found and saves the result under ``.data/filings/``.
 ``sentinel rag embed NVDA`` runs step 3 on those chunks and writes ``.data/vectors/``;
 ``sentinel rag similar NVDA "question"`` ranks the chunks against a question with them.
 ``sentinel rag store NVDA`` runs step 4: chunks and vectors into Postgres (``rag db`` lists them).
+``sentinel rag search "question"`` runs step 5: vector and keyword search, fused with RRF.
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ from sentinel.observability import (
 )
 from sentinel.rag import embed as rag_embed
 from sentinel.rag import load as rag_load
+from sentinel.rag import search as rag_search
 from sentinel.rag import split as rag_split
 from sentinel.rag import store as rag_store
 
@@ -300,6 +302,51 @@ async def _rag_db() -> int:
     return 0
 
 
+async def _rag_search(question: str, ticker: str | None, form: str | None, top: int) -> int:
+    settings = get_settings()
+    try:
+        conn = await rag_store.connect(settings.database_url)
+    except psycopg.OperationalError:
+        where = _where(settings.database_url)
+        print(f"Can't reach Postgres at {where}: is the stack up (`make up`)?", file=sys.stderr)
+        return 1
+    async with conn:
+        await rag_store.create_schema(conn)
+        results = await rag_search.search(conn, question, settings, ticker, form, top)
+
+    filters = ", ".join(
+        f for f in [ticker and f"ticker={ticker.upper()}", form and f"form={form}"] if f
+    )
+    print(f'question: "{question}"')
+    print(f"model:    {settings.embedding_model}   filters: {filters or 'none'}\n")
+    _print_ranking("vector search (meaning, cosine similarity)", results.vector[:top])
+    _print_ranking("keyword search (words, ts_rank)", results.keyword[:top])
+    if not results.vector:
+        print(f"(no chunks embedded with {settings.embedding_model}: store them first)\n")
+
+    print(f"fused with RRF (k={rag_search.RRF_K}): the result to use")
+    print(f"{'rank':>4}  {'rrf':>6}  {'vector':>6}  {'words':>5}  chunk")
+    for rank, hit in enumerate(results.fused, start=1):
+        in_vector, in_keyword = results.ranks(hit.id)
+        v = f"#{in_vector}" if in_vector else "-"
+        k = f"#{in_keyword}" if in_keyword else "-"
+        print(f"{rank:4}  {hit.score:6.4f}  {v:>6}  {k:>5}  {hit.id}  ({hit.title[:30]})")
+        print(f"{'':30}{' '.join(hit.text.split())[:100]}...")
+    if not results.fused:
+        print("  nothing found")
+    return 0
+
+
+def _print_ranking(title: str, hits: list[rag_search.Hit]) -> None:
+    print(title)
+    if not hits:
+        print("  nothing found\n")
+        return
+    for rank, hit in enumerate(hits, start=1):
+        print(f"{rank:4}  {hit.score:6.3f}  {hit.id}  ({hit.title[:30]})")
+    print()
+
+
 async def _print_inventory(conn: psycopg.AsyncConnection[Any]) -> None:
     rows = await rag_store.inventory(conn)
     if not rows:
@@ -348,6 +395,11 @@ def main(argv: list[str] | None = None) -> int:
     store.add_argument("ticker")
     store.add_argument("--form", choices=rag_load.FORMS, default="10-K")
     rag_steps.add_parser("db", help="what's stored in the chunks table")
+    find = rag_steps.add_parser("search", help="step 5: vector + keyword search, fused (RRF)")
+    find.add_argument("question")
+    find.add_argument("--ticker", help="only this company, e.g. NVDA")
+    find.add_argument("--form", choices=rag_load.FORMS, help="only 10-K or only 10-Q")
+    find.add_argument("--top", type=int, default=5)
     args = parser.parse_args(argv)
 
     if args.command == "config":
@@ -364,6 +416,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_rag_store(args.ticker, args.form))
     if args.command == "rag" and args.step == "db":
         return asyncio.run(_rag_db())
+    if args.command == "rag" and args.step == "search":
+        return asyncio.run(_rag_search(args.question, args.ticker, args.form, args.top))
     return asyncio.run(_smoke(Tier(args.tier), args.effort, args.question))
 
 

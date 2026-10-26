@@ -11,8 +11,8 @@ it has a short outline of the plan.
 | 2 | Split | Built | `src/sentinel/rag/split.py` |
 | 3 | Embed | Built | `src/sentinel/rag/embed.py` |
 | 4 | Store | Built | `src/sentinel/rag/store.py`, `schema.sql` |
-| 5 | Search | Next | `rag/search.py` |
-| 6 | Rerank | Planned | `rag/rerank.py` |
+| 5 | Search | Built | `src/sentinel/rag/search.py` |
+| 6 | Rerank | Next | `rag/rerank.py` |
 | 7 | Generate | Planned | a `search_filings` tool for the agent |
 | 8 | Evaluate | Planned | a golden set of questions |
 
@@ -464,16 +464,108 @@ SENTINEL_TEST_DATABASE_URL=postgresql://sentinel:<SENTINEL_DB_PASSWORD from .env
   of HNSW; `halfvec` (16-bit) to halve storage, and to index vectors over 2,000 numbers such as
   text-embedding-3-large's 3,072, which a plain `vector` HNSW index can't take.
 
-## Step 5: Search (planned)
+## Step 5: Search
 
-**Concept:** **vector search** finds passages with similar meaning even with different words;
-**keyword search** finds exact terms (product names, "H20", "Rule 10b5-1") that vectors can miss.
-**Hybrid search** runs both and merges the rankings, commonly with **Reciprocal Rank Fusion**:
-each passage scores `sum(1 / (k + rank))` over the lists it appears in (k is usually 60).
+### The concept
 
-**Plan:** both searches in Postgres, filters from the question (ticker, form, period), RRF in a
-few lines of Python, and `sentinel rag search "..."` printing the vector, keyword and fused
-rankings side by side.
+Two kinds of search, each good at what the other misses:
+
+| | Vector search | Keyword search |
+| --- | --- | --- |
+| Matches | **meaning** | **words** |
+| Finds | "we depend on outside foundries" for "who makes their chips?" | "H20", "Rule 10b5-1", "Blackwell", tickers |
+| Misses | exact codes and names (they're just more tokens to an embedding) | the same idea in different words |
+| In Postgres | `ORDER BY embedding <=> question` (HNSW index) | `WHERE words_index @@ query`, ranked by `ts_rank` (GIN index) |
+
+**Hybrid search** runs both and merges the two rankings. The standard way to merge is
+**Reciprocal Rank Fusion (RRF)**: each chunk scores
+
+```text
+RRF(chunk) = sum over the lists it appears in of  1 / (k + rank)        (k = 60)
+```
+
+So 1st place is worth 1/61, 2nd 1/62, and so on, and a chunk found by **both** searches adds two
+such terms and beats a chunk found by only one. RRF uses only **positions**, never the raw
+scores. That's the point: a cosine similarity (0.4) and a `ts_rank` (0.03) are on completely
+different scales, and adding them would be meaningless. `k` damps the difference between
+neighbouring ranks, so one search can't dominate just by putting something first.
+
+### What we do
+
+`search(question, ticker=None, form=None, top=5)` in `src/sentinel/rag/search.py`:
+
+1. **Embeds the question** with the configured embedding model (step 3).
+2. **`vector_search()`** returns the 20 nearest chunks by cosine distance, only among chunks
+   embedded with the **same model** (`WHERE model = ...`), with optional `ticker` and `form`
+   filters.
+3. **`keyword_search()`** returns the 20 best keyword matches. The question goes through
+   `plainto_tsquery` (the same normalisation as `words_index`), and then its words are **ORed**:
+   `plainto_tsquery` alone ANDs them, and a natural question ("what does NVIDIA *say* about
+   export controls?") almost never has every word in one chunk. With OR, chunks containing more
+   of the words rank higher.
+4. **`reciprocal_rank_fusion()`**, about 6 lines of Python, merges the two lists and keeps `top`.
+
+Each result (`Hit`) carries what step 7 needs to cite it: ticker, form, filing date, item,
+title, URL and text.
+
+Two details worth knowing:
+
+- **Filters and HNSW.** The index finds approximate nearest neighbours first (`ef_search`
+  candidates, 40 by default) and then applies `WHERE`. A narrow filter ("only AMD" in a table of
+  many companies) could leave fewer results than asked for, so `vector_search` raises
+  `hnsw.ef_search` to 100. (pgvector 0.8 also has *iterative* index scans for this.)
+- **Words in every chunk.** The context header puts the company name in every chunk, so "NVIDIA"
+  in a question matches every NVIDIA chunk. `ts_rank` doesn't down-weight words that appear
+  everywhere (BM25 does, through *inverse document frequency*), so the other words in the
+  question decide the order. Filtering by `--ticker` removes the issue.
+
+### Run it
+
+```bash
+make rag-search Q="export controls" T=NVDA
+make rag-search Q="who manufactures their chips and what risk does that create?" T=NVDA
+make rag-search Q="H20"                    # an exact product name: watch the keyword list
+```
+
+Real output on the sample filing (fake embedder, small chunks):
+
+```text
+question: "Who manufactures the chips and what risks does that create?"
+model:    fake:hash   filters: ticker=NVDA
+
+vector search (meaning, cosine similarity)
+   1   0.232  NVDA_10-K_2025-02-26_I-1_002  (Business)
+   2   0.154  NVDA_10-K_2025-02-26_I-1A_002  (Risk Factors)
+   3   0.152  NVDA_10-K_2025-02-26_I-1_001  (Business)
+
+keyword search (words, ts_rank)
+   1   0.034  NVDA_10-K_2025-02-26_I-1A_002  (Risk Factors)
+   2   0.034  NVDA_10-K_2025-02-26_I-1_002  (Business)
+   3   0.030  NVDA_10-K_2025-02-26_I-1A_001  (Risk Factors)
+
+fused with RRF (k=60): the result to use
+rank     rrf  vector  words  chunk
+   1  0.0325      #1     #2  NVDA_10-K_2025-02-26_I-1_002  (Business)
+   2  0.0325      #2     #1  NVDA_10-K_2025-02-26_I-1A_002  (Risk Factors)
+   3  0.0315      #3     #4  NVDA_10-K_2025-02-26_I-1_001  (Business)
+```
+
+Both chunks that answer the question ("we rely on third-party foundries to manufacture", "we
+depend on third-party foundries") come out on top. Each is first in one list and second in the
+other, so they tie at 1/61 + 1/62. The `vector` and `words` columns show where each fused result
+came from; with a real embedding model you'll see the two lists disagree much more, and that's
+where fusion earns its keep.
+
+### Alternatives
+
+- **Weighted score fusion:** normalise both scores to 0 to 1 and take `a * vector + (1 - a) *
+  keyword` (what Weaviate's and Pinecone's `alpha` does). Needs tuning per dataset; RRF doesn't.
+- **BM25** instead of `ts_rank` for the keyword side: ParadeDB `pg_search` in Postgres,
+  Elasticsearch/OpenSearch, or sparse vectors in Chroma or Pinecone.
+- **Learned sparse retrieval** (SPLADE): a model decides which words, and related words, matter.
+- **Query rewriting:** have a model turn the question into better search terms, or into several
+  queries ("multi-query"), before searching.
+- **Vector search only:** simpler, and fine for many corpora; it misses exact terms.
 
 ## Step 6: Rerank (planned)
 
