@@ -62,6 +62,10 @@ class Settings(BaseSettings):
     strong_model: str = "openai:gpt-6.1-sol"
     strong_reasoning_effort: ReasoningEffort | None = "medium"
 
+    # RAG: the model that turns text into vectors (<provider>:<model>, as for chat models).
+    # Chunks and questions must be embedded with the same model to be comparable.
+    embedding_model: str = "openai:text-embedding-3-small"
+
     model_timeout_s: float = Field(default=60.0, gt=0)
     model_max_retries: int = Field(default=2, ge=0, le=10)
 
@@ -129,7 +133,7 @@ class Settings(BaseSettings):
             raise ValueError("log_level must be one of DEBUG, INFO, WARNING, ERROR, CRITICAL")
         return level
 
-    @field_validator("fast_model", "strong_model")
+    @field_validator("fast_model", "strong_model", "embedding_model")
     @classmethod
     def _model_has_provider_prefix(cls, value: str) -> str:
         provider, sep, name = value.partition(":")
@@ -159,6 +163,10 @@ class Settings(BaseSettings):
             for tier in Tier
             if self.model_for(tier).startswith("fake:")
         ]
+        if self.embedding_model.startswith("fake:"):
+            problems.append(
+                f"SENTINEL_EMBEDDING_MODEL is the fake test model ({self.embedding_model})"
+            )
         if not self.tracing_enabled:
             problems.append("SENTINEL_TRACING_ENABLED must be true")
         if self.allow_request_overrides:
@@ -174,7 +182,9 @@ class Settings(BaseSettings):
         return self.fast_reasoning_effort if tier is Tier.FAST else self.strong_reasoning_effort
 
     def providers(self) -> set[str]:
-        return {self.fast_model.split(":", 1)[0], self.strong_model.split(":", 1)[0]}
+        """Providers whose API keys are needed: both chat tiers and the embedding model."""
+        models = [self.fast_model, self.strong_model, self.embedding_model]
+        return {model.split(":", 1)[0] for model in models}
 
 
 @lru_cache

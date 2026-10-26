@@ -19,6 +19,7 @@ SAFE_PROD = {
     "env": "prod",
     "fast_model": "openai:gpt-6-luna",
     "strong_model": "openai:gpt-6.1-sol",
+    "embedding_model": "openai:text-embedding-3-small",
     "tracing_enabled": True,
     "allow_request_overrides": False,
 }
@@ -73,6 +74,7 @@ def prod_env(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
     monkeypatch.setenv("SENTINEL_ENV", "prod")
     monkeypatch.setenv("SENTINEL_FAST_MODEL", "openai:gpt-6-luna")
     monkeypatch.setenv("SENTINEL_STRONG_MODEL", "openai:gpt-6.1-sol")
+    monkeypatch.setenv("SENTINEL_EMBEDDING_MODEL", "openai:text-embedding-3-small")
     monkeypatch.setenv("SENTINEL_TRACING_ENABLED", "true")
     monkeypatch.setenv("SENTINEL_ALLOW_REQUEST_OVERRIDES", "false")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")

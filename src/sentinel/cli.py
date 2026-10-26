@@ -7,14 +7,18 @@ effort levels or keys.
 ``sentinel rag load NVDA`` runs RAG step 1 (download a filing, clean it, split it into
 sections), prints what it found and saves the result under ``.data/filings/``.
 ``sentinel rag split NVDA`` runs step 2 on that saved filing and writes ``.data/chunks/``.
+``sentinel rag embed NVDA`` runs step 3 on those chunks and writes ``.data/vectors/``;
+``sentinel rag similar NVDA "question"`` ranks the chunks against a question with them.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import math
 import sys
 import time
+from pathlib import Path
 from typing import get_args
 
 from dotenv import load_dotenv
@@ -33,6 +37,7 @@ from sentinel.observability import (
     trace_url,
     tracing_configured,
 )
+from sentinel.rag import embed as rag_embed
 from sentinel.rag import load as rag_load
 from sentinel.rag import split as rag_split
 
@@ -125,13 +130,20 @@ async def _rag_load(ticker: str, form: str, show: str | None) -> int:
     return 0
 
 
+def _latest(folder: Path, ticker: str, form: str, suffix: str) -> Path | None:
+    """The newest saved file for a ticker and form. Names end with the filing date, so the
+    last one in sorted order is the newest."""
+    found = sorted(folder.glob(f"{ticker.upper()}_{form}_*{suffix}"))
+    return found[-1] if found else None
+
+
 def _rag_split(ticker: str, form: str, words: int, overlap: int, show: int | None) -> int:
     settings = get_settings()
-    saved = sorted((settings.data_dir / "filings").glob(f"{ticker.upper()}_{form}_*.json"))
-    if not saved:
+    saved = _latest(settings.data_dir / "filings", ticker, form, ".json")
+    if saved is None:
         print(f"No saved {form} for {ticker.upper()}: run `sentinel rag load {ticker}` first.")
         return 1
-    filing = rag_load.read_saved(saved[-1])  # file names end with the filing date: last = newest
+    filing = rag_load.read_saved(saved)
     try:
         chunks = rag_split.split_filing(filing, words, overlap)
     except ValueError as exc:
@@ -160,6 +172,71 @@ def _rag_split(ticker: str, form: str, words: int, overlap: int, show: int | Non
     return 0
 
 
+async def _rag_embed(ticker: str, form: str) -> int:
+    settings = get_settings()
+    chunks_path = _latest(settings.data_dir / "chunks", ticker, form, ".jsonl")
+    if chunks_path is None:
+        print(f"No chunks for {ticker.upper()} {form}: run `sentinel rag split {ticker}` first.")
+        return 1
+    chunks = rag_split.read_chunks(chunks_path)
+    started = time.perf_counter()
+    try:
+        vectors = await rag_embed.embed_chunks(chunks, settings)
+    except Exception as exc:  # a missing key or a provider outage: say so plainly
+        print(f"Embedding failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 1
+    seconds = time.perf_counter() - started
+    saved = rag_embed.SavedVectors(settings.embedding_model, [c.id for c in chunks], vectors)
+    path = rag_embed.save_vectors(saved, chunks_path)
+
+    # What was sent: each chunk's header plus its text. English is ~1.3 tokens per word.
+    words = sum(len(c.embedding_text().split()) for c in chunks)
+    print(f"model:   {settings.embedding_model}")
+    requests = math.ceil(len(chunks) / rag_embed.BATCH_SIZE)
+    print(f"chunks:  {len(chunks)}, sent in {requests} request{'s' if requests != 1 else ''}")
+    print(f"vectors: {len(vectors[0])} numbers each")
+    print(f"input:   {words:,} words, about {round(words * 1.3):,} tokens")
+    print(f"time:    {seconds:.1f}s")
+    print(f"saved:   {path}")
+    return 0
+
+
+async def _rag_similar(ticker: str, form: str, question: str, top: int) -> int:
+    settings = get_settings()
+    chunks_path = _latest(settings.data_dir / "chunks", ticker, form, ".jsonl")
+    vectors_path = (
+        chunks_path.parent.parent / "vectors" / f"{chunks_path.stem}.json" if chunks_path else None
+    )
+    if chunks_path is None or vectors_path is None or not vectors_path.exists():
+        print(f"No vectors for {ticker.upper()} {form}: run `sentinel rag embed {ticker}` first.")
+        return 1
+    chunks = rag_split.read_chunks(chunks_path)
+    saved = rag_embed.read_vectors(vectors_path)
+    if saved.model != settings.embedding_model:
+        print(
+            f"The chunks were embedded with {saved.model}, but the question would be embedded "
+            f"with {settings.embedding_model}. Vectors from different models can't be "
+            f"compared: run `sentinel rag embed {ticker}` again.",
+            file=sys.stderr,
+        )
+        return 1
+    if saved.chunk_ids != [c.id for c in chunks]:
+        print("The chunks changed since they were embedded: run `sentinel rag embed` again.")
+        return 1
+
+    question_vector = await rag_embed.embed_question(question, settings)
+    print(f'question: "{question}"  ({settings.embedding_model})\n')
+    print(f"{'rank':>4}  {'score':>5}  chunk")
+    for rank, (i, score) in enumerate(
+        rag_embed.most_similar(question_vector, saved.vectors, top), 1
+    ):
+        chunk = chunks[i]
+        preview = " ".join(chunk.text.split())[:110]
+        print(f"{rank:4}  {score:5.3f}  {chunk.id}  ({chunk.title[:40]})")
+        print(f"{'':13}{preview}...")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     load_dotenv(override=False)
     parser = argparse.ArgumentParser(prog="sentinel")
@@ -185,6 +262,14 @@ def main(argv: list[str] | None = None) -> int:
     split.add_argument("--words", type=int, default=rag_split.CHUNK_WORDS, help="chunk size")
     split.add_argument("--overlap", type=int, default=rag_split.OVERLAP_WORDS)
     split.add_argument("--show", type=int, metavar="N", help="also print chunk N in full")
+    embed = rag_steps.add_parser("embed", help="step 3: turn the saved chunks into vectors")
+    embed.add_argument("ticker")
+    embed.add_argument("--form", choices=rag_load.FORMS, default="10-K")
+    similar = rag_steps.add_parser("similar", help="rank the chunks against a question")
+    similar.add_argument("ticker")
+    similar.add_argument("question")
+    similar.add_argument("--form", choices=rag_load.FORMS, default="10-K")
+    similar.add_argument("--top", type=int, default=5)
     args = parser.parse_args(argv)
 
     if args.command == "config":
@@ -193,6 +278,10 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_rag_load(args.ticker, args.form, args.show))
     if args.command == "rag" and args.step == "split":
         return _rag_split(args.ticker, args.form, args.words, args.overlap, args.show)
+    if args.command == "rag" and args.step == "embed":
+        return asyncio.run(_rag_embed(args.ticker, args.form))
+    if args.command == "rag" and args.step == "similar":
+        return asyncio.run(_rag_similar(args.ticker, args.form, args.question, args.top))
     return asyncio.run(_smoke(Tier(args.tier), args.effort, args.question))
 
 

@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup env up down logs ps check lint fmt typecheck test smoke config rag-load rag-split
+.PHONY: help setup env up down logs ps check lint fmt typecheck test smoke config rag-load rag-split rag-embed rag-similar
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -51,3 +51,9 @@ rag-load: ## RAG step 1 for a ticker, e.g. make rag-load T=NVDA FORM=10-Q SHOW=1
 rag-split: ## RAG step 2 on a loaded filing, e.g. make rag-split T=NVDA WORDS=300 OVERLAP=40 SHOW=5
 	docker compose exec app sentinel rag split $(T) --form $(or $(FORM),10-K) \
 		$(if $(WORDS),--words $(WORDS)) $(if $(OVERLAP),--overlap $(OVERLAP)) $(if $(SHOW),--show $(SHOW))
+
+rag-embed: ## RAG step 3: embed the saved chunks, e.g. make rag-embed T=NVDA
+	docker compose exec app sentinel rag embed $(T) --form $(or $(FORM),10-K)
+
+rag-similar: ## Rank chunks against a question, e.g. make rag-similar T=NVDA Q="export controls"
+	docker compose exec app sentinel rag similar $(T) "$(Q)" --form $(or $(FORM),10-K)
