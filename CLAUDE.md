@@ -26,6 +26,22 @@ making changes.
 | One real model call through the graph | `make smoke` |
 | Show effective model config | `make config` |
 
+## Code style: simple and readable
+
+Write code the way a pragmatic programmer writes it for a colleague to review: plain, obvious,
+easy to follow. It doesn't have to be perfect; it has to be simple.
+
+- **Simple beats clever.** Plain functions and plain data (dicts, dataclasses) over class
+  hierarchies, metaprogramming and generic frameworks. Add an abstraction only when there are
+  two real uses for it.
+- **Easy to read top to bottom.** Small functions with clear names, early returns instead of
+  deep nesting, no one-liners that need a second read.
+- **Comments say why, not what.** A one- or two-line docstring on public functions; a comment
+  wherever a reader would otherwise ask "why is this here?".
+- **Robust where it matters.** Handle the edge cases that cost money or break users (timeouts,
+  retries, empty or bad data, cancellation, model cost) clearly. Skip speculative ones.
+- **Reviewable changes.** A reviewer should be able to read the whole diff in one sitting.
+
 ## Code rules
 
 - **Every LLM call goes through `sentinel.models.get_chat_model(tier)`.** Never construct a
