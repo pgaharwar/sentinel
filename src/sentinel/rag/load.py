@@ -7,7 +7,7 @@ we keep the filing's own section structure instead of one big blob.
 
 The four steps, in order:
 1. find_filing()       the latest 10-K or 10-Q for a ticker (SEC submissions API)
-2. fetch_document()    download its main HTML document (in data/edgar.py)
+2. download_once()     download its main HTML document, once (kept in .data/raw/)
 3. html_to_text()      drop hidden data and styling; tables become "label | value" rows
 4. split_sections()    cut the text at the filing's "Item" headings
 
@@ -61,7 +61,7 @@ async def load_filing(ticker: str, form: str, settings: Settings) -> LoadedFilin
         raise DataSourceError(f"form must be one of {', '.join(FORMS)}")
     company = await edgar.lookup_company(normalize_ticker(ticker), settings)
     filing = await find_filing(company, form, settings)
-    html = await edgar.fetch_document(filing["url"], settings)
+    html = await download_once(company, filing, settings)
     # Parsing a multi-megabyte page takes about a second of CPU: run it in a thread so the
     # event loop (and every other request on the server) isn't blocked meanwhile.
     text = await asyncio.to_thread(html_to_text, html)
@@ -84,6 +84,22 @@ async def find_filing(company: Company, form: str, settings: Settings) -> dict[s
         if filing["form"] == form:
             return filing
     raise DataSourceError(f"No original {form} found for {company.ticker}, only amendments")
+
+
+async def download_once(company: Company, filing: dict[str, Any], settings: Settings) -> str:
+    """The filing's HTML, downloaded once and kept in `.data/raw/`.
+
+    A filed document never changes, so re-running load (with new cleaning rules, say) doesn't
+    need the SEC again. In production this would be an object-storage bucket (S3 or MinIO).
+    """
+    name = f"{company.ticker}_{filing['form']}_{filing['filed']}.html"
+    path = settings.data_dir / "raw" / name
+    if path.exists():
+        return await asyncio.to_thread(path.read_text, encoding="utf-8")
+    html = await edgar.fetch_document(filing["url"], settings)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    await asyncio.to_thread(path.write_text, html, encoding="utf-8")
+    return html
 
 
 # --- step 3: HTML to text ---------------------------------------------------------------------
@@ -202,11 +218,11 @@ def _next_non_blank(lines: list[str], start: int) -> int | None:
 def save(filing: LoadedFiling, data_dir: Path) -> Path:
     path = data_dir / "filings" / f"{filing.ticker}_{filing.form}_{filing.filed}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(asdict(filing), indent=2, ensure_ascii=False))
+    path.write_text(json.dumps(asdict(filing), indent=2, ensure_ascii=False), encoding="utf-8")
     return path
 
 
 def read_saved(path: Path) -> LoadedFiling:
-    data = json.loads(path.read_text())
+    data = json.loads(path.read_text(encoding="utf-8"))
     data["sections"] = [Section(**section) for section in data["sections"]]
     return LoadedFiling(**data)

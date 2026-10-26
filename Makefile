@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup env up down logs ps check lint fmt typecheck test smoke config rag-load
+.PHONY: help setup env up down logs ps check lint fmt typecheck test smoke config rag-load rag-split
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -47,3 +47,7 @@ config: ## Effective model and tracing configuration of the running app
 
 rag-load: ## RAG step 1 for a ticker, e.g. make rag-load T=NVDA FORM=10-Q SHOW=1A
 	docker compose exec app sentinel rag load $(T) --form $(or $(FORM),10-K) $(if $(SHOW),--show $(SHOW))
+
+rag-split: ## RAG step 2 on a loaded filing, e.g. make rag-split T=NVDA WORDS=300 OVERLAP=40 SHOW=5
+	docker compose exec app sentinel rag split $(T) --form $(or $(FORM),10-K) \
+		$(if $(WORDS),--words $(WORDS)) $(if $(OVERLAP),--overlap $(OVERLAP)) $(if $(SHOW),--show $(SHOW))

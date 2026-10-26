@@ -93,7 +93,7 @@ companies followed closely, whose filings Phase 3 indexes.
 | --- | --- | --- |
 | 1 | Foundation: config, model tiers with reasoning effort, minimal graph, API with streaming, Langfuse, Docker Compose, CI | Done |
 | 2 | First agent: tool-calling loop with Finnhub and EDGAR company-facts tools | Done |
-| 3 | RAG over filings: ingestion, hybrid search, reranking, citations, agentic RAG subgraph | In progress (step 1: load) |
+| 3 | RAG over filings: ingestion, hybrid search, reranking, citations, agentic RAG subgraph | In progress (steps 1-2: load, split) |
 | 4 | Memory and context: Postgres checkpointer, long-term store, history trimming | Planned |
 | 5 | Supervisor and subagents (`Command`, `Send`) | Planned |
 | 6 | Compliance, guardrails, PII masking, authentication, human approval | Planned |
@@ -121,3 +121,5 @@ companies followed closely, whose filings Phase 3 indexes.
 | 2026-10-25 | Any SEC-registered ticker for live tools; a configurable *coverage* list for depth | The fixed watchlist mixed two ideas. Live lookups are cheap and need no list (CIK from the SEC ticker file); coverage drives what RAG indexes. Per-user watchlists arrive with authentication (Phase 6) |
 | 2026-10-25 | RAG pipeline hand-built, one module and one CLI command per step, output saved to `.data/` | Learning first: each stage (load, split, embed, store, search, rerank) can be read, run and inspected on its own instead of hidden inside a framework wrapper |
 | 2026-10-25 | Filings split at their own "Item" headings; the longest occurrence of each heading wins | Sections give every chunk its context ("Item 1A. Risk Factors"); the table of contents repeats every heading with no text under it |
+| 2026-10-26 | Chunks: ~400 words, 50-word sentence overlap, never across Items, a context header on each, stable ids | A sensible default to measure against in step 8; headers make chunks findable and citable; stable ids make re-indexing idempotent |
+| 2026-10-26 | Pipeline files stay local in `.data/` (raw HTML cached once); S3 only when ingestion runs on several machines | Files are easy to open while learning; in production raw HTML goes to object storage and chunks to Postgres, and only four small functions touch files |

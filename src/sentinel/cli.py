@@ -6,6 +6,7 @@ effort levels or keys.
 
 ``sentinel rag load NVDA`` runs RAG step 1 (download a filing, clean it, split it into
 sections), prints what it found and saves the result under ``.data/filings/``.
+``sentinel rag split NVDA`` runs step 2 on that saved filing and writes ``.data/chunks/``.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ from sentinel.observability import (
     tracing_configured,
 )
 from sentinel.rag import load as rag_load
+from sentinel.rag import split as rag_split
 
 
 def _print_config() -> int:
@@ -123,6 +125,41 @@ async def _rag_load(ticker: str, form: str, show: str | None) -> int:
     return 0
 
 
+def _rag_split(ticker: str, form: str, words: int, overlap: int, show: int | None) -> int:
+    settings = get_settings()
+    saved = sorted((settings.data_dir / "filings").glob(f"{ticker.upper()}_{form}_*.json"))
+    if not saved:
+        print(f"No saved {form} for {ticker.upper()}: run `sentinel rag load {ticker}` first.")
+        return 1
+    filing = rag_load.read_saved(saved[-1])  # file names end with the filing date: last = newest
+    try:
+        chunks = rag_split.split_filing(filing, words, overlap)
+    except ValueError as exc:
+        print(f"Can't split: {exc}", file=sys.stderr)
+        return 1
+    path = rag_split.save_chunks(chunks, filing, settings.data_dir)
+
+    sizes = sorted(c.words for c in chunks)
+    print(f"{filing.company} ({filing.ticker}) {filing.form}, filed {filing.filed}")
+    print(f"settings: {words} words per chunk, {overlap} words of overlap")
+    print(f"saved:    {path}\n")
+    print(f"{len(chunks)} chunks; words per chunk: min {sizes[0]}, ", end="")
+    print(f"median {sizes[len(sizes) // 2]}, max {sizes[-1]}\n")
+    print(f"{'part':4}  {'item':4}  {'chunks':>6}  title")
+    for s in filing.sections:
+        count = sum(1 for c in chunks if (c.part, c.item) == (s.part, s.item))
+        print(f"{s.part or '':4}  {s.item:4}  {count:6}  {s.title[:60]}")
+
+    if show is not None:
+        if not 1 <= show <= len(chunks):
+            print(f"\nThere are {len(chunks)} chunks; pick --show 1 to {len(chunks)}.")
+            return 1
+        chunk = chunks[show - 1]
+        print(f"\n--- chunk {show} of {len(chunks)}: {chunk.id} ({chunk.words} words) ---")
+        print(chunk.embedding_text())
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     load_dotenv(override=False)
     parser = argparse.ArgumentParser(prog="sentinel")
@@ -142,12 +179,20 @@ def main(argv: list[str] | None = None) -> int:
     load.add_argument("ticker")
     load.add_argument("--form", choices=rag_load.FORMS, default="10-K")
     load.add_argument("--show", metavar="ITEM", help="also print one section in full, e.g. 1A")
+    split = rag_steps.add_parser("split", help="step 2: cut a loaded filing into chunks")
+    split.add_argument("ticker")
+    split.add_argument("--form", choices=rag_load.FORMS, default="10-K")
+    split.add_argument("--words", type=int, default=rag_split.CHUNK_WORDS, help="chunk size")
+    split.add_argument("--overlap", type=int, default=rag_split.OVERLAP_WORDS)
+    split.add_argument("--show", type=int, metavar="N", help="also print chunk N in full")
     args = parser.parse_args(argv)
 
     if args.command == "config":
         return _print_config()
-    if args.command == "rag":
+    if args.command == "rag" and args.step == "load":
         return asyncio.run(_rag_load(args.ticker, args.form, args.show))
+    if args.command == "rag" and args.step == "split":
+        return _rag_split(args.ticker, args.form, args.words, args.overlap, args.show)
     return asyncio.run(_smoke(Tier(args.tier), args.effort, args.question))
 
 
