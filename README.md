@@ -126,7 +126,16 @@ filing's "Item" headings, skipping the table of contents.
 ```bash
 make rag-load T=NVDA                   # latest 10-K: prints part, item, size and title per section
 make rag-load T=AMD FORM=10-Q SHOW=2   # a 10-Q, and print Item 2 (MD&A) in full
-# output: .data/filings/NVDA_10-K_<filed>.json
+# output: .data/filings/NVDA_10-K_<filed>.json (the raw HTML is kept in .data/raw/)
+```
+
+**Step 2, split:** cut each section into ~400-word chunks at paragraph and sentence boundaries,
+with 50 words of overlap and a context header (company, form, period, item) on every chunk.
+
+```bash
+make rag-split T=NVDA                       # chunk counts and sizes per section
+make rag-split T=NVDA SHOW=12 WORDS=250     # print chunk 12; try a different chunk size
+# output: .data/chunks/NVDA_10-K_<filed>.jsonl
 ```
 
 ## API

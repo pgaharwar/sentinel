@@ -8,8 +8,8 @@ it has a short outline of the plan.
 | Step | Stage | Status | Code |
 | --- | --- | --- | --- |
 | 1 | Load | Built | `src/sentinel/rag/load.py` |
-| 2 | Split | Next | `rag/split.py` |
-| 3 | Embed | Planned | `rag/embed.py` |
+| 2 | Split | Built | `src/sentinel/rag/split.py` |
+| 3 | Embed | Next | `rag/embed.py` |
 | 4 | Store | Planned | `rag/store.py` |
 | 5 | Search | Planned | `rag/search.py` |
 | 6 | Rerank | Planned | `rag/rerank.py` |
@@ -79,8 +79,9 @@ Two things matter beyond "get the text out":
 
 1. **`find_filing()`** asks the SEC submissions API for the latest **original** 10-K or 10-Q.
    Amendments (`10-K/A`) are skipped; they often contain only a few pages.
-2. **`edgar.fetch_document()`** downloads the filing's main HTML document (with the SEC's
-   required User-Agent, its rate limit, and retries).
+2. **`download_once()`** downloads the filing's main HTML document (with the SEC's required
+   User-Agent, its rate limit, and retries) and keeps it in `.data/raw/`. A filed document never
+   changes, so later runs read the saved copy and never ask the SEC again.
 3. **`html_to_text()`** turns the HTML into readable text:
    - removes `<ix:header>`, the hidden copy of the XBRL data that inline-XBRL filings carry;
    - removes anything styled `display:none`, plus scripts and styles;
@@ -147,18 +148,117 @@ further: a missed heading here means a whole section is mislabelled in every lat
 - Real filings are messier than any sample. Run it on each covered company and read the
   section list before trusting it.
 
-## Step 2: Split (next)
+### Where the files live, and why not S3 yet
 
-**Concept:** embeddings work best on passages of a few hundred words, and a prompt can only hold
-so much, so long sections are cut into **chunks**. The choices are the chunk size (too small loses
-context, too large blurs meaning and wastes prompt space), the **overlap** between neighbours (so
-a sentence cut at a boundary is still found), and where to cut (paragraph and sentence
-boundaries, not mid-sentence).
+Each step writes local files under `.data/` because you can open them. In production the
+natural homes are different: the raw HTML goes to object storage (S3, or MinIO locally) once
+more than one machine ingests filings; the cleaned sections need no storage at all (they rebuild
+from the raw HTML in about a second); and chunks with their vectors live in Postgres (step 4),
+which is what search queries. All file access sits in a few small functions
+(`download_once()`, `save()`, `read_saved()`, `save_chunks()`), so moving to S3 changes only those.
 
-**Plan:** split each section by paragraphs into chunks of roughly 300 to 500 words with a small
-overlap, never across sections. Each chunk starts with a **context header** such as
-`NVIDIA (NVDA) 10-K FY2025 · Item 1A Risk Factors`, so the chunk carries its context into
-the embedding. `sentinel rag split` will show the chunk count, size distribution and samples.
+## Step 2: Split
+
+### The concept
+
+Search finds **passages**, not whole documents. A Risk Factors section can run to 80,000
+characters: as one unit it's far too big for a prompt, and its embedding would average dozens
+of topics into one blurry vector that matches nothing well. So sections are cut into **chunks**
+of a few hundred words, each ideally about one thing.
+
+Three choices define a splitter:
+
+- **Size.** Too small and a chunk loses the context that makes it meaningful ("it grew 114%":
+  what did?). Too large and it mixes topics and wastes prompt space. A few hundred words is the
+  usual starting point; the right size is found by evaluation (step 8), not by rule.
+- **Where to cut.** At natural boundaries, preferring sections, then paragraphs, then sentences.
+  Cutting mid-sentence splits a fact in two.
+- **Overlap.** Each chunk repeats the end of the previous one, so an idea that straddles a
+  boundary still appears whole in at least one chunk.
+
+A fourth idea matters a lot for documents like filings: a **context header**. A chunk on its own
+doesn't say whose filing or which period it's from. Prepending that context to every chunk
+before embedding makes it both findable ("NVIDIA risk factors") and citable.
+
+### What we do
+
+`split_filing(filing, chunk_words=400, overlap_words=50)` works section by section, so **a chunk
+never crosses an Item boundary**. For each section, `split_text()`:
+
+1. **`small_pieces()`** breaks the text into pieces that each fit in one chunk: whole paragraphs;
+   a paragraph over the limit is cut at sentence ends; a "sentence" still over the limit (a huge
+   table row) is cut every N words.
+2. **Packs** pieces into a chunk until the next one would go over `chunk_words`.
+3. **Overlaps:** the next chunk starts with `overlap_tail()` of the previous one, its last
+   **whole sentences** up to `overlap_words`. If even the last sentence is longer than that,
+   it falls back to the last `overlap_words` words, so the chunk starts mid-sentence. That's
+   rare at the default 50 words (filing sentences are typically 20 to 35 words), common if you
+   set a small overlap.
+
+Each `Chunk` keeps the passage `text`, its `header`, and the metadata later steps need for
+filtering and citing: ticker, form, filing date, period, part, item, title and source URL. The
+header looks like:
+
+```text
+NVIDIA CORP (NVDA) 10-K, period ending 2025-01-26 · Part I, Item 1A: Risk Factors
+```
+
+`chunk.embedding_text()` (header plus passage) is what step 3 will embed.
+
+**Chunk ids are stable:** `NVDA_10-K_2025-02-26_I-1A_003` is built from the filing and the
+position, not random. Re-running the pipeline produces the same ids, so storing chunks (step 4)
+can replace old rows instead of duplicating them.
+
+Sizes are in **words** because you can see and check them. Models count **tokens**: English is
+about 1.3 tokens per word, so 400 words is roughly 520 tokens, well within any embedding model's
+input limit.
+
+### Run it
+
+```bash
+make rag-load T=NVDA                          # step 1 first (the raw HTML is reused after that)
+make rag-split T=NVDA                         # 400-word chunks, 50 words of overlap
+make rag-split T=NVDA SHOW=12                 # also print chunk 12 in full, header included
+make rag-split T=NVDA WORDS=250 OVERLAP=30    # experiment: smaller chunks
+# output: .data/chunks/NVDA_10-K_<filed>.jsonl, one chunk per line
+```
+
+On the sample filing used in the tests (small sizes, so it splits at all):
+
+```text
+NVIDIA CORP (NVDA) 10-K, filed 2025-02-26
+settings: 60 words per chunk, 15 words of overlap
+
+6 chunks; words per chunk: min 41, median 49, max 56
+
+part  item  chunks  title
+I     1          2  Business
+I     1A         2  Risk Factors
+II    7          2  Management's Discussion and Analysis of Financial Condition
+
+--- chunk 2 of 6: NVDA_10-K_2025-02-26_I-1_002 (56 words) ---
+NVIDIA CORP (NVDA) 10-K, period ending 2025-01-26 · Part I, Item 1: Business
+driven by demand for data center systems used to train and run large AI models.
+We sell through original equipment manufacturers, system builders and cloud service ...
+```
+
+The second chunk starts with the overlap: here the previous sentence was longer than the
+15-word overlap, so it fell back to that sentence's last 15 words.
+
+Things to look at in your own output: chunks in the sections you care about (1A, 7), whether
+tables stay readable inside a chunk, and how the count changes with `WORDS`.
+
+### Alternatives
+
+- **LangChain's `RecursiveCharacterTextSplitter`**: the same idea, counted in characters, with a
+  list of separators tried in order (`"\n\n"`, `"\n"`, `" "`).
+- **Token-based splitters** (tiktoken): exact sizes in the model's own units.
+- **Semantic chunking**: embed each sentence and cut where the meaning shifts sharply. Better
+  topic boundaries, but an embedding call per sentence.
+- **Parent-child (small-to-big) retrieval**: search small chunks for precision, then return the
+  bigger chunk or whole section around the hit for context.
+- **Contextual retrieval**: have a model write a short, chunk-specific context line instead of a
+  fixed header. Better, at a model call per chunk.
 
 ## Step 3: Embed (planned)
 
