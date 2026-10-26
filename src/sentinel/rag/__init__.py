@@ -2,8 +2,8 @@
 
 1. load.py     download a filing and turn its HTML into clean, sectioned text
 2. split.py    cut sections into overlapping chunks with a context header
-3. embed.py    turn chunks into vectors                         (next)
-4. store.py    save chunks and vectors in Postgres (pgvector)   (later)
+3. embed.py    turn chunks into vectors; cosine similarity by hand
+4. store.py    save chunks and vectors in Postgres (pgvector)   (next)
 5. search.py   vector + keyword search, fused with RRF          (later)
 6. rerank.py   reorder the best candidates                      (later)
 

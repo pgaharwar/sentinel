@@ -69,7 +69,7 @@ companies followed closely, whose filings Phase 3 indexes.
 | Tracing | Every run gets a fresh Langfuse handler; user, session and tags go in run metadata. Tracing failures never fail a request. |
 | Streaming | FastAPI's native SSE (`EventSourceResponse`), with automatic 15 s keep-alive pings. Request validation runs in a dependency, so errors are real HTTP statuses, never a 200 stream with an error inside. The graph runs in its own task (`routes._detached`): Starlette's disconnect cancellation is sticky (anyio) and would otherwise cancel LangGraph's cleanup and leave the model call running. A regression test covers it. |
 | Simplicity | Prefer the simplest, most readable code that handles real edge cases (cost, failures, disconnects) over stylistic polish. See "Code style" in `CLAUDE.md`. |
-| Production | `SENTINEL_ENV=prod` fails startup on unsafe settings (fake models, no tracing, request overrides on) and logs JSON. Checks live in `Settings` (one validator) and the app lifespan, nowhere else. |
+| Production | `SENTINEL_ENV=prod` fails startup on unsafe settings (fake chat or embedding models, no tracing, request overrides on) and logs JSON. Checks live in `Settings` (one validator) and the app lifespan, nowhere else. |
 | Testing | Unit tests use `fake:` models (deterministic echo, supports streaming) or a scripted tool-calling model. Data sources answer from recorded-format responses via `httpx.MockTransport`; any real network call fails the test. |
 | Tools | Tools return compact JSON, or an `Error: ...` string the model can explain; they never raise. Money is pre-formatted (`$60.92B`) because models misread long digit strings. Tool rounds are capped; the last turn binds tools with `tool_choice="none"` (Anthropic: `{"type": "none"}`), since providers reject tool-call history without tool definitions. |
 | Secrets | Environment only. `.env` is generated locally by `scripts/init_env.py` and git-ignored. |
@@ -93,7 +93,7 @@ companies followed closely, whose filings Phase 3 indexes.
 | --- | --- | --- |
 | 1 | Foundation: config, model tiers with reasoning effort, minimal graph, API with streaming, Langfuse, Docker Compose, CI | Done |
 | 2 | First agent: tool-calling loop with Finnhub and EDGAR company-facts tools | Done |
-| 3 | RAG over filings: ingestion, hybrid search, reranking, citations, agentic RAG subgraph | In progress (steps 1-2: load, split) |
+| 3 | RAG over filings: ingestion, hybrid search, reranking, citations, agentic RAG subgraph | In progress (steps 1-3: load, split, embed) |
 | 4 | Memory and context: Postgres checkpointer, long-term store, history trimming | Planned |
 | 5 | Supervisor and subagents (`Command`, `Send`) | Planned |
 | 6 | Compliance, guardrails, PII masking, authentication, human approval | Planned |
@@ -123,3 +123,4 @@ companies followed closely, whose filings Phase 3 indexes.
 | 2026-10-25 | Filings split at their own "Item" headings; the longest occurrence of each heading wins | Sections give every chunk its context ("Item 1A. Risk Factors"); the table of contents repeats every heading with no text under it |
 | 2026-10-26 | Chunks: ~400 words, 50-word sentence overlap, never across Items, a context header on each, stable ids | A sensible default to measure against in step 8; headers make chunks findable and citable; stable ids make re-indexing idempotent |
 | 2026-10-26 | Pipeline files stay local in `.data/` (raw HTML cached once); S3 only when ingestion runs on several machines | Files are easy to open while learning; in production raw HTML goes to object storage and chunks to Postgres, and only four small functions touch files |
+| 2026-10-26 | Embeddings: `openai:text-embedding-3-small` by config (`SENTINEL_EMBEDDING_MODEL`), batches of 64, a hashing fake for tests, saved vectors record their model | Cheapest current OpenAI model to start; the choice is measured in step 8. Recording the model prevents silently comparing vectors from different models |

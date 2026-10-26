@@ -17,6 +17,7 @@ TEST_ENV = {
     "SENTINEL_FAST_REASONING_EFFORT": "",
     "SENTINEL_STRONG_MODEL": "fake:strong",
     "SENTINEL_STRONG_REASONING_EFFORT": "",
+    "SENTINEL_EMBEDDING_MODEL": "fake:hash",
     "SENTINEL_TRACING_ENABLED": "false",
     "SENTINEL_ALLOW_REQUEST_OVERRIDES": "true",
     "SENTINEL_SEC_USER_AGENT": "Sentinel tests tests@example.com",

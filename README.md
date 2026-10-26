@@ -60,6 +60,7 @@ All settings are environment variables (see [`.env.example`](.env.example)).
 | `SENTINEL_DATA_TIMEOUT_S` | `15` | Timeout per data-source request (retried twice on network errors, 429 and 5xx) |
 | `FINNHUB_API_KEY` | | Finnhub key for quotes and profiles (free tier) |
 | `SENTINEL_DATA_DIR` | `.data` | Where RAG steps write their output |
+| `SENTINEL_EMBEDDING_MODEL` | `openai:text-embedding-3-small` | Model that turns chunks and questions into vectors (needs that provider's key) |
 | `SENTINEL_COVERAGE` | the 8 above | Comma-separated tickers followed closely (named in the agent prompt; Phase 3 indexes their filings) |
 | `SENTINEL_ALLOW_REQUEST_OVERRIDES` | `true` | Let API callers choose `tier` / `reasoning_effort` per request (must be `false` in prod) |
 | `SENTINEL_DATABASE_URL` | local Postgres | App database (pgvector) |
@@ -136,6 +137,15 @@ with 50 words of overlap and a context header (company, form, period, item) on e
 make rag-split T=NVDA                       # chunk counts and sizes per section
 make rag-split T=NVDA SHOW=12 WORDS=250     # print chunk 12; try a different chunk size
 # output: .data/chunks/NVDA_10-K_<filed>.jsonl
+```
+
+**Step 3, embed:** turn every chunk (header plus text) into a vector with the embedding model,
+then rank chunks against any question by cosine similarity.
+
+```bash
+make rag-embed T=NVDA                         # one real API call per 64 chunks
+make rag-similar T=NVDA Q="export controls"   # top 5 chunks with scores
+# output: .data/vectors/NVDA_10-K_<filed>.json
 ```
 
 ## API

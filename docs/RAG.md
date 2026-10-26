@@ -9,8 +9,8 @@ it has a short outline of the plan.
 | --- | --- | --- | --- |
 | 1 | Load | Built | `src/sentinel/rag/load.py` |
 | 2 | Split | Built | `src/sentinel/rag/split.py` |
-| 3 | Embed | Next | `rag/embed.py` |
-| 4 | Store | Planned | `rag/store.py` |
+| 3 | Embed | Built | `src/sentinel/rag/embed.py` |
+| 4 | Store | Next | `rag/store.py` |
 | 5 | Search | Planned | `rag/search.py` |
 | 6 | Rerank | Planned | `rag/rerank.py` |
 | 7 | Generate | Planned | a `search_filings` tool for the agent |
@@ -260,15 +260,98 @@ tables stay readable inside a chunk, and how the count changes with `WORDS`.
 - **Contextual retrieval**: have a model write a short, chunk-specific context line instead of a
   fixed header. Better, at a model call per chunk.
 
-## Step 3: Embed (planned)
+## Step 3: Embed
 
-**Concept:** an embedding model turns text into a vector (a list of numbers) so that passages
-with similar meaning are close together. The question is embedded the same way at search time.
-Choices: hosted models (OpenAI and others) or open-source models run locally; vector size;
-cost per token.
+### The concept
 
-**Plan:** a small `embed()` function behind config (like the chat model tiers), a fake embedder
-for tests, and the model chosen by measuring retrieval quality in step 8, not by reputation.
+An **embedding model** reads a text and returns a fixed-length list of numbers, a **vector**
+(1,536 numbers for OpenAI's `text-embedding-3-small`). The model is trained so that texts about
+the same thing get vectors pointing in nearly the same direction, even when they share no words:
+"export restrictions" and "licences required for shipments to China" end up close together.
+That is what makes search by *meaning* possible, where keyword search only matches words.
+
+**How "close" is measured: cosine similarity**, the cosine of the angle between two vectors.
+1.0 means the same direction (same meaning); around 0 means unrelated. It's a few lines of
+arithmetic:
+
+```python
+dot = sum(x * y for x, y in zip(a, b))
+similarity = dot / (length(a) * length(b))
+```
+
+**Vector search** is then just: embed the question, compute its similarity to every chunk's
+vector, and take the highest. Comparing against every vector is "brute force"; a vector
+**index** (step 4) finds nearly the same answer without looking at everything.
+
+Two rules that are easy to get wrong:
+
+- **Same model on both sides.** The question must be embedded with the same model as the chunks.
+  Vectors from different models live in different spaces; comparing them gives meaningless
+  scores without any error.
+- **Embed what you want to match.** We embed the context header plus the text, so "NVIDIA ...
+  Item 1A: Risk Factors" is part of every chunk's meaning.
+
+### What we do
+
+- **The model is config**, like the chat tiers: `SENTINEL_EMBEDDING_MODEL`, default
+  `openai:text-embedding-3-small` (OpenAI's cheapest current embedding model, about 62,500 pages
+  per dollar). `get_embedder()` builds it once with LangChain's `init_embeddings`, so another
+  provider is a config change. Note: if you switch the chat models to Anthropic, embeddings still
+  need an OpenAI key (Anthropic has no embedding API) or another embedding provider.
+- **`embed_chunks()`** sends `chunk.embedding_text()` in **batches of 64** (one API request per
+  batch, about 33,000 tokens, far under the request limit) and returns one vector per chunk, in
+  order.
+- **`cosine_similarity()` and `most_similar()`** are written out by hand (brute force), so you can
+  see exactly what vector search does before Postgres does it for us in step 4.
+- **Saved vectors record their model and chunk ids** (`.data/vectors/*.json`). `similar` refuses
+  to compare a question embedded with a different model, and notices when the chunks were re-split
+  after embedding.
+- **A fake embedder for tests**, `fake:hash` (`HashEmbeddings`): each word is hashed into one of
+  256 buckets and counted, then the vector is scaled to length 1. Texts that share words get
+  similar vectors, so search behaves sensibly in tests with no network or cost. It knows no
+  meaning, which makes it a useful contrast with a real model.
+
+### Run it
+
+```bash
+make rag-embed T=NVDA                            # embed the saved chunks (real API call)
+make rag-similar T=NVDA Q="export controls"      # rank chunks against a question
+make rag-similar T=NVDA Q="how do they make chips"
+# output: .data/vectors/NVDA_10-K_<filed>.json
+```
+
+`embed` costs a fraction of a cent per filing; `similar` embeds only the question (a few tokens),
+so try as many questions as you like.
+
+On the sample filing with the fake embedder (real output):
+
+```text
+question: "export controls on advanced chips"  (fake:hash)
+
+rank  score  chunk
+   1  0.267  NVDA_10-K_2025-02-26_I-1A_001  (Risk Factors)
+             Our business depends on a small number of customers, and the loss of any of them ...
+   2  0.220  NVDA_10-K_2025-02-26_I-1_002  (Business)
+             center systems used to train and run large AI models. We sell through original ...
+   3  0.080  NVDA_10-K_2025-02-26_I-1A_002  (Risk Factors)
+             restrictions could be imposed at any time with little notice. We depend on ...
+```
+
+The right chunk wins, but the Business chunk comes second only because it shares the words
+"chips" and "advanced"; the fake matches words, not meaning. Try the same question with the real
+model and compare: passages that say the same thing in other words now rank high. Scores from
+different models aren't on the same scale, so compare the ranking, not the raw numbers. That
+difference between matching words and matching meaning is the whole point of embeddings.
+
+### Alternatives
+
+- **Other hosted models:** OpenAI `text-embedding-3-large` (3,072 dimensions, better and
+  pricier), Cohere, Voyage, Google.
+- **Open-source models run locally** (BGE, E5, nomic-embed, via sentence-transformers or Ollama):
+  no per-token cost or data leaving your machine, but you run the model.
+- **Shorter vectors:** text-embedding-3 models can return fewer dimensions (for example 512),
+  trading a little quality for storage and speed.
+- **Which one?** Measured in step 8 on our own questions, not chosen by leaderboard.
 
 ## Step 4: Store (planned)
 
