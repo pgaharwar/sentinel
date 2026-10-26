@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -12,13 +13,14 @@ from typing import Annotated, Any
 import anyio
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.sse import EventSourceResponse, ServerSentEvent
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import HumanMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 
 from sentinel import __version__
 from sentinel.api.schemas import AskRequest, AskResponse, Health, Readiness, Usage
 from sentinel.config import Settings, Tier, get_settings
 from sentinel.db import check_database
+from sentinel.graphs.ask import tools_used
 from sentinel.graphs.state import RunContext
 from sentinel.models import (
     ModelConfigError,
@@ -109,6 +111,16 @@ async def ready(response: Response, settings: SettingsDep) -> Readiness:
     missing = missing_provider_keys(settings)
     checks["model_keys"] = "ok" if not missing else f"missing: {', '.join(missing)}"
     checks["tracing"] = "on" if tracing_configured(settings) else "off"
+    # Reported only: without these the agent still answers, but says the data is unavailable.
+    data_missing = [
+        name
+        for name, value in [
+            ("FINNHUB_API_KEY", os.environ.get("FINNHUB_API_KEY")),
+            ("SENTINEL_SEC_USER_AGENT", settings.sec_user_agent),
+        ]
+        if not value
+    ]
+    checks["data_sources"] = "ok" if not data_missing else f"missing: {', '.join(data_missing)}"
     ok = checks["database"] == "ok" and not missing
     if not ok:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
@@ -134,6 +146,7 @@ async def ask(run: RunDep, request: Request) -> AskResponse:
         tier=run.ctx.tier,
         reasoning_effort=run.spec.reasoning_effort,
         usage=Usage(**{k: usage.get(k, 0) for k in Usage.model_fields}),
+        tools_used=tools_used(result["messages"]),
         latency_ms=run.latency_ms(),
         trace_id=run.trace_id(),
     )
@@ -175,7 +188,8 @@ async def _detached(stream: AsyncIterator[Any]) -> AsyncIterator[Any]:
 
 @router.post("/v1/ask/stream", response_class=EventSourceResponse, tags=["ask"])
 async def ask_stream(run: RunDep, request: Request) -> AsyncIterator[ServerSentEvent]:
-    """Stream the answer as Server-Sent Events: ``token`` events, then ``done`` or ``error``.
+    """Stream the answer as Server-Sent Events: ``token`` events (answer text), a ``tool`` event
+    each time a tool finishes, then ``done`` or ``error``.
 
     FastAPI handles the SSE format and a keep-alive ping every 15 s while the model is quiet
     (long reasoning before the first token).
@@ -186,10 +200,16 @@ async def ask_stream(run: RunDep, request: Request) -> AsyncIterator[ServerSentE
     stream = request.app.state.ask_graph.astream(
         run.graph_input, config=run.config, context=run.ctx, stream_mode="messages"
     )
+    used: list[str] = []
     try:
         async for chunk, meta in _detached(stream):
-            if meta.get("langgraph_node") == "respond" and (text := chunk.text):
+            node = meta.get("langgraph_node")
+            if node == "agent" and (text := chunk.text):
                 yield ServerSentEvent(event="token", data={"text": text})
+            elif node == "tools" and isinstance(chunk, ToolMessage):
+                used.append(chunk.name or "unknown")
+                ok = not chunk.text.startswith("Error:")
+                yield ServerSentEvent(event="tool", data={"name": chunk.name, "ok": ok})
     except Exception:
         log.exception("ask_stream failed")
         yield ServerSentEvent(event="error", data={"message": "the model call failed"})
@@ -200,6 +220,7 @@ async def ask_stream(run: RunDep, request: Request) -> AsyncIterator[ServerSentE
             "model": run.spec.model,
             "tier": run.ctx.tier.value,
             "reasoning_effort": run.spec.reasoning_effort,
+            "tools_used": used,
             "latency_ms": run.latency_ms(),
             "trace_id": run.trace_id(),
         },

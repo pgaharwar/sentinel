@@ -28,7 +28,7 @@ async def test_ask_graph_streams_tokens() -> None:
         async for chunk, meta in build_ask_graph().astream(
             {"messages": [HumanMessage("one two three")]}, stream_mode="messages"
         )
-        if meta.get("langgraph_node") == "respond"
+        if meta.get("langgraph_node") == "agent"
     ]
     assert "".join(tokens) == "[fake:fast] one two three"
     assert len(tokens) > 1

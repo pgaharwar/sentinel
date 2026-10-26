@@ -17,7 +17,7 @@ from dotenv import load_dotenv
 from langchain_core.messages import HumanMessage
 
 from sentinel.config import ReasoningEffort, Tier, get_settings
-from sentinel.graphs.ask import build_ask_graph
+from sentinel.graphs.ask import build_ask_graph, tools_used
 from sentinel.graphs.state import RunContext
 from sentinel.models import ModelConfigError, build_chat_model, missing_provider_keys, spec_for
 from sentinel.observability import (
@@ -79,6 +79,7 @@ async def _smoke(tier: Tier, effort: ReasoningEffort | None, question: str) -> i
     print(f"model:     {spec.model} (reasoning effort: {spec.reasoning_effort})")
     print(f"latency:   {elapsed:.1f}s")
     print(f"tokens:    in={usage.get('input_tokens')} out={usage.get('output_tokens')}")
+    print(f"tools:     {', '.join(tools_used(result['messages'])) or '(none)'}")
     print(f"answer:    {reply.text}")
     flush_traces(s)
     url = trace_url(s, trace_id_of(handler))
@@ -96,7 +97,11 @@ def main(argv: list[str] | None = None) -> int:
     smoke = sub.add_parser("smoke", help="make one real model call through the graph")
     smoke.add_argument("--tier", choices=[t.value for t in Tier], default=Tier.FAST.value)
     smoke.add_argument("--effort", choices=list(get_args(ReasoningEffort)), default=None)
-    smoke.add_argument("--question", default="In one sentence, what does NVIDIA sell?")
+    smoke.add_argument(
+        "--question",
+        default="What was NVIDIA's revenue in its latest fiscal year, and what is its stock "
+        "price now? Cite the sources.",
+    )
     args = parser.parse_args(argv)
 
     if args.command == "config":

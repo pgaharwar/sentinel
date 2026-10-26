@@ -54,7 +54,12 @@ def test_ready_ok(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     assert r.status_code == 200
     assert r.json() == {
         "status": "ok",
-        "checks": {"database": "ok", "model_keys": "ok", "tracing": "off"},
+        "checks": {
+            "database": "ok",
+            "model_keys": "ok",
+            "tracing": "off",
+            "data_sources": "ok",
+        },
     }
 
 

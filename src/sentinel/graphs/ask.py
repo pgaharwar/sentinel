@@ -1,39 +1,108 @@
-"""Phase 1 graph: START -> respond -> END.
+"""The research agent: a tool-calling loop.
 
-The smallest graph that exercises the whole stack: config, model factory, runtime context,
-streaming and tracing. Phase 2 replaces ``respond`` with a tool-calling agent.
+    START -> agent --(tool calls?)--> tools -> agent -> ... -> END
+
+`agent` asks the model, with the tools available. If the reply asks for tools, `tools` runs
+them (several in parallel when the model asks for several) and the results go back to the
+model. When the model answers without tool calls, the run ends.
+
+Cost and runaway protection: after `max_tool_rounds` rounds of tool calls, the model gets one
+last turn in which it may not call tools, so it must answer with what it has.
 """
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
-from langchain_core.messages import SystemMessage
-from langgraph.graph import END, START, StateGraph
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolMessage
+from langgraph.graph import START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.prebuilt import ToolNode, tools_condition
 from langgraph.runtime import Runtime
 
+from sentinel.config import get_settings
+from sentinel.data.watchlist import watchlist_text
 from sentinel.graphs.state import AskState, RunContext
 from sentinel.models import get_chat_model
+from sentinel.tools import TOOLS
 
-SYSTEM_PROMPT = (
-    "You are Sentinel, a financial research assistant for an individual investor. "
-    "Answer clearly and concisely. Say when you do not know something or when information "
-    "may be out of date. Do not give personalised investment advice or buy/sell "
-    "recommendations; explain the facts and trade-offs instead."
+SYSTEM_PROMPT = """You are Sentinel, a financial research assistant for an individual investor. \
+Today is {today}.
+
+You cover these companies:
+{watchlist}
+
+How to answer:
+- Use the tools for every figure: prices from get_stock_quote, company facts from \
+get_company_profile, reported results from get_financials (SEC filings), filings from \
+list_sec_filings. Call several tools at once when you need several independent facts.
+- Never state a number you did not get from a tool in this conversation. If a tool returns \
+an error, say what is missing instead of guessing.
+- Give the period for every financial figure (for example "fiscal year ended 2026-01-25") and \
+cite the source: the SEC filing link for reported results, "Finnhub, as of <time>" for prices.
+- For companies not on the list, say they are not covered yet.
+- Be clear and concise. Do not give personalised investment advice or buy/sell \
+recommendations; explain the facts and trade-offs instead."""
+
+LAST_ROUND_NOTE = (
+    "\n\nYou have used all your tool calls for this question. Answer now with the information "
+    "you already have, and say clearly what you could not look up."
 )
 
 
-async def respond(state: AskState, runtime: Runtime[RunContext]) -> dict[str, Any]:
+def tool_rounds(messages: list[AnyMessage]) -> int:
+    """How many times the model has asked for tools since the user's latest question."""
+    rounds = 0
+    for message in reversed(messages):
+        if isinstance(message, HumanMessage):
+            break
+        if isinstance(message, AIMessage) and message.tool_calls:
+            rounds += 1
+    return rounds
+
+
+def tools_used(messages: list[AnyMessage]) -> list[str]:
+    """Names of the tools that ran for the latest question, in order."""
+    names: list[str] = []
+    for message in reversed(messages):
+        if isinstance(message, HumanMessage):
+            break
+        if isinstance(message, ToolMessage) and message.name:
+            names.append(message.name)
+    return names[::-1]
+
+
+def no_tool_choice(model_id: str) -> str | dict[str, str]:
+    """The provider's way of saying "don't call a tool this turn"."""
+    return {"type": "none"} if model_id.startswith("anthropic:") else "none"
+
+
+async def agent(state: AskState, runtime: Runtime[RunContext]) -> dict[str, Any]:
     ctx = runtime.context or RunContext()
+    settings = get_settings()
     model = get_chat_model(ctx.tier, reasoning_effort=ctx.reasoning_effort)
-    reply = await model.ainvoke([SystemMessage(SYSTEM_PROMPT), *state["messages"]])
+    prompt = SYSTEM_PROMPT.format(today=date.today().isoformat(), watchlist=watchlist_text())
+
+    # Tools stay bound on the last round too: providers reject a history that contains tool
+    # calls when no tools are defined. tool_choice "none" stops new calls instead.
+    if tool_rounds(state["messages"]) < settings.max_tool_rounds:
+        model_with_tools = model.bind_tools(TOOLS)
+    else:
+        prompt += LAST_ROUND_NOTE
+        tool_choice = no_tool_choice(settings.model_for(ctx.tier))
+        # The base class types tool_choice as str; Anthropic's provider also takes a dict.
+        model_with_tools = model.bind_tools(TOOLS, tool_choice=tool_choice)  # type: ignore[arg-type]
+
+    reply = await model_with_tools.ainvoke([SystemMessage(prompt), *state["messages"]])
     return {"messages": [reply]}
 
 
 def build_ask_graph() -> CompiledStateGraph[AskState, RunContext, AskState, AskState]:
     builder = StateGraph(AskState, context_schema=RunContext)
-    builder.add_node("respond", respond)
-    builder.add_edge(START, "respond")
-    builder.add_edge("respond", END)
+    builder.add_node("agent", agent)
+    builder.add_node("tools", ToolNode(TOOLS))
+    builder.add_edge(START, "agent")
+    builder.add_conditional_edges("agent", tools_condition)  # -> "tools" or END
+    builder.add_edge("tools", "agent")
     return builder.compile(name="ask")

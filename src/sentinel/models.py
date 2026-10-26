@@ -14,16 +14,18 @@ instead of on the first request.
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
 from langchain.chat_models import init_chat_model
 from langchain_core.callbacks import CallbackManagerForLLMRun
-from langchain_core.language_models import BaseChatModel
+from langchain_core.language_models import BaseChatModel, LanguageModelInput
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
+from langchain_core.runnables import Runnable
+from langchain_core.tools import BaseTool
 
 from sentinel.config import PROVIDER_KEY_ENV, ReasoningEffort, Settings, Tier, get_settings
 
@@ -59,6 +61,16 @@ class EchoChatModel(BaseChatModel):
     @property
     def _llm_type(self) -> str:
         return "sentinel-echo"
+
+    def bind_tools(
+        self,
+        tools: Sequence[dict[str, Any] | type | Callable[..., Any] | BaseTool],
+        *,
+        tool_choice: str | None = None,
+        **kwargs: Any,
+    ) -> Runnable[LanguageModelInput, AIMessage]:
+        """The echo model never calls tools, so binding them changes nothing."""
+        return self
 
     def _reply(self, messages: Sequence[BaseMessage]) -> str:
         question = next((m.text for m in reversed(messages) if isinstance(m, HumanMessage)), "")

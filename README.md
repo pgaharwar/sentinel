@@ -4,7 +4,7 @@ A financial research agent built on LangGraph. It answers questions about a watc
 companies through an API, will run research on its own on a schedule or when events fire, and
 will expose its tools as an MCP server.
 
-**Status:** Phase 1 (foundation) of 10. See [`DESIGN.md`](DESIGN.md) for the architecture and
+**Status:** Phase 2 of 10: a tool-calling research agent over SEC EDGAR and Finnhub data. See [`DESIGN.md`](DESIGN.md) for the architecture and
 roadmap, and [`CLAUDE.md`](CLAUDE.md) for contribution rules.
 
 Initial corpus: META, GOOGL, NVDA, TSLA, SPCX, MU, AMD, AMAT.
@@ -18,9 +18,10 @@ from ChatGPT or Claude subscriptions).
 ```bash
 git clone https://github.com/pgaharwar/sentinel.git && cd sentinel
 make env        # creates .env with generated secrets for Postgres and Langfuse
-# edit .env: set OPENAI_API_KEY (or ANTHROPIC_API_KEY and switch the SENTINEL_*_MODEL values)
+# edit .env: set OPENAI_API_KEY (or ANTHROPIC_API_KEY and switch the SENTINEL_*_MODEL values),
+#            FINNHUB_API_KEY and SENTINEL_SEC_USER_AGENT ("Sentinel research you@example.com")
 make up         # builds and starts the app, Postgres and Langfuse (first start takes ~3 minutes)
-make smoke      # one real model call; prints the answer, tokens and a Langfuse trace link
+make smoke      # one real question through the agent; prints tools used, answer, tokens, trace link
 ```
 
 Then:
@@ -53,6 +54,10 @@ All settings are environment variables (see [`.env.example`](.env.example)).
 | `SENTINEL_MODEL_TIMEOUT_S` | `60` | Per-call timeout |
 | `SENTINEL_MODEL_MAX_RETRIES` | `2` | Provider retries per call |
 | `SENTINEL_RECURSION_LIMIT` | `25` | Max graph steps per run |
+| `SENTINEL_MAX_TOOL_ROUNDS` | `6` | Rounds of tool calls per question; then the agent must answer with what it has |
+| `SENTINEL_SEC_USER_AGENT` | | Required by SEC EDGAR: your name and email |
+| `SENTINEL_DATA_TIMEOUT_S` | `15` | Timeout per data-source request (retried twice on network errors, 429 and 5xx) |
+| `FINNHUB_API_KEY` | | Finnhub key for quotes and profiles (free tier) |
 | `SENTINEL_ALLOW_REQUEST_OVERRIDES` | `true` | Let API callers choose `tier` / `reasoning_effort` per request (must be `false` in prod) |
 | `SENTINEL_DATABASE_URL` | local Postgres | App database (pgvector) |
 | `SENTINEL_TRACING_ENABLED` | `true` | Send traces to Langfuse when its keys are set |
@@ -78,6 +83,26 @@ per line, uvicorn's access log included; only uvicorn's first two startup lines 
 In every environment, a model id or reasoning effort the model doesn't support stops startup
 rather than failing the first request.
 
+## The research agent
+
+```
+START -> agent --(tool calls?)--> tools -> agent -> ... -> END
+```
+
+The model decides which tools to call (several at once when it needs several facts), reads the
+results, and answers with the period and source of every figure. Tools:
+
+| Tool | Data | Source |
+| --- | --- | --- |
+| `get_stock_quote` | Price, change, day range | Finnhub (cached 30 s) |
+| `get_company_profile` | Exchange, industry, market cap, shares | Finnhub (cached 24 h) |
+| `get_financials` | Revenue, gross profit, operating and net income, EPS, R&D, cash flow, capex, cash; annual or quarterly | SEC XBRL company facts (cached 6 h) |
+| `list_sec_filings` | Recent 10-K / 10-Q / 8-K with links | SEC submissions (cached 30 min) |
+
+A tool that fails (source down, missing key, ticker not covered) returns an error message to
+the model instead of crashing the run, so the answer says what is missing. After
+`SENTINEL_MAX_TOOL_ROUNDS` rounds the model must answer with what it has.
+
 ## API
 
 | Method | Path | Purpose |
@@ -89,8 +114,9 @@ rather than failing the first request.
 
 Callers can pass `x-user-id` (until authentication lands in Phase 6) and `x-request-id`.
 
-**Streaming details.** `/v1/ask/stream` sends `event: token` (`{"text": ...}`) repeatedly, then
-`event: done` (model, tier, effort, latency, trace id) or `event: error`. While the model is
+**Streaming details.** `/v1/ask/stream` sends `event: token` (`{"text": ...}`) for the answer,
+`event: tool` (`{"name": ..., "ok": true}`) each time a tool finishes, then `event: done` (model,
+tier, effort, tools used, latency, trace id) or `event: error`. While the model is
 thinking and has nothing to send, the server sends a `: ping` comment every 15 seconds so proxies
 don't drop the connection; SSE clients ignore it. Bad requests (disabled overrides, an effort the
 model doesn't support) fail with a normal `403`/`400` *before* the stream starts. If the client
