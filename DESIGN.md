@@ -57,6 +57,7 @@ The API exposes it as `/v1/ask` (JSON) and `/v1/ask/stream` (Server-Sent Events)
 | Tracing | Every run gets a fresh Langfuse handler; user, session and tags go in run metadata. Tracing failures never fail a request. |
 | Streaming | FastAPI's native SSE (`EventSourceResponse`), with automatic 15 s keep-alive pings. Request validation runs in a dependency, so errors are real HTTP statuses, never a 200 stream with an error inside. The graph runs in its own task (`routes._detached`): Starlette's disconnect cancellation is sticky (anyio) and would otherwise cancel LangGraph's cleanup and leave the model call running. A regression test covers it. |
 | Simplicity | Prefer the simplest code that handles real edge cases (cost, failures, disconnects) over stylistic polish. |
+| Production | `SENTINEL_ENV=prod` fails startup on unsafe settings (fake models, no tracing, request overrides on) and logs JSON. Checks live in `Settings` (one validator) and the app lifespan, nowhere else. |
 | Testing | Unit tests use `fake:` models (deterministic echo, supports streaming). No network in tests. |
 | Secrets | Environment only. `.env` is generated locally by `scripts/init_env.py` and git-ignored. |
 
@@ -101,3 +102,4 @@ The API exposes it as `/v1/ask` (JSON) and `/v1/ask/stream` (Server-Sent Events)
 | 2026-10-23 | API first; UI later on the same API | A future web, Slack or mobile client needs no backend changes |
 | 2026-10-24 | SSE via FastAPI's `EventSourceResponse`; graph streamed from a detached task | Less code, keep-alive pings built in; a client disconnect provably stops the model call (found in testing: before this, it kept generating) |
 | 2026-10-25 | Publish every local port on 127.0.0.1 only | The API has no authentication until Phase 6 and Langfuse holds prompts and answers; nothing should be reachable from other devices on the network |
+| 2026-10-25 | Production checks at startup instead of runtime checks | A misconfigured deploy should fail its health check and never serve traffic; development keeps the convenient defaults |

@@ -14,19 +14,19 @@ from fastapi import FastAPI, Request, Response
 
 from sentinel import __version__
 from sentinel.api.routes import router
-from sentinel.config import Tier, get_settings
+from sentinel.config import get_settings
 from sentinel.graphs.ask import build_ask_graph
-from sentinel.models import get_chat_model
-from sentinel.observability import configure_logging, flush_traces, log
+from sentinel.models import check_model_config
+from sentinel.observability import configure_logging, flush_traces, log, tracing_configured
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    settings = get_settings()
-    configure_logging(settings.log_level)
-    # Build both tiers once at startup: a bad model id or effort fails fast, not on a request.
-    for tier in Tier:
-        get_chat_model(tier, settings=settings)
+    settings = get_settings()  # in prod, also fails on unsafe settings (see config.py)
+    configure_logging(settings.log_level, json_logs=settings.env == "prod")
+    check_model_config(settings)  # a bad model id or effort fails here, not on a request
+    if settings.env == "prod" and not tracing_configured(settings):
+        raise RuntimeError("SENTINEL_ENV=prod needs tracing: set LANGFUSE_PUBLIC_KEY/SECRET_KEY")
     app.state.ask_graph = build_ask_graph()
     log.info(
         "sentinel %s started: fast=%s(%s) strong=%s(%s)",
