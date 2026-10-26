@@ -114,7 +114,9 @@ edges, how the model picks tools, why tool rounds are capped), see
 
 ## RAG over filings (Phase 3, in progress)
 
-The retrieval pipeline is built one visible step at a time (see `src/sentinel/rag/`). Each step
+The retrieval pipeline is built one visible step at a time (see `src/sentinel/rag/`). The
+concepts behind each stage, and what Sentinel does at each one, are in
+[`docs/RAG.md`](docs/RAG.md). Each step
 runs on its own and writes output you can open in `.data/` (mounted from the app container).
 
 **Step 1, load:** download the latest 10-K or 10-Q, turn its HTML into clean text (hidden XBRL
