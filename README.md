@@ -108,6 +108,10 @@ ticker) returns an error message to
 the model instead of crashing the run, so the answer says what is missing. After
 `SENTINEL_MAX_TOOL_ROUNDS` rounds the model must answer with what it has.
 
+For a step-by-step walkthrough of one request (dependency injection, the graph's nodes and
+edges, how the model picks tools, why tool rounds are capped), see
+[`docs/HOW_ASK_WORKS.md`](docs/HOW_ASK_WORKS.md).
+
 ## RAG over filings (Phase 3, in progress)
 
 The retrieval pipeline is built one visible step at a time (see `src/sentinel/rag/`). Each step
