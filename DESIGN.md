@@ -56,7 +56,7 @@ The API exposes it as `/v1/ask` (JSON) and `/v1/ask/stream` (Server-Sent Events)
 | Run limits | Every run sets `recursion_limit` from config (default 25), never LangGraph's default. |
 | Tracing | Every run gets a fresh Langfuse handler; user, session and tags go in run metadata. Tracing failures never fail a request. |
 | Streaming | FastAPI's native SSE (`EventSourceResponse`), with automatic 15 s keep-alive pings. Request validation runs in a dependency, so errors are real HTTP statuses, never a 200 stream with an error inside. The graph runs in its own task (`routes._detached`): Starlette's disconnect cancellation is sticky (anyio) and would otherwise cancel LangGraph's cleanup and leave the model call running. A regression test covers it. |
-| Simplicity | Prefer the simplest code that handles real edge cases (cost, failures, disconnects) over stylistic polish. |
+| Simplicity | Prefer the simplest, most readable code that handles real edge cases (cost, failures, disconnects) over stylistic polish. See "Code style" in `CLAUDE.md`. |
 | Production | `SENTINEL_ENV=prod` fails startup on unsafe settings (fake models, no tracing, request overrides on) and logs JSON. Checks live in `Settings` (one validator) and the app lifespan, nowhere else. |
 | Testing | Unit tests use `fake:` models (deterministic echo, supports streaming). No network in tests. |
 | Secrets | Environment only. `.env` is generated locally by `scripts/init_env.py` and git-ignored. |
