@@ -22,7 +22,6 @@ from langgraph.prebuilt import ToolNode, tools_condition
 from langgraph.runtime import Runtime
 
 from sentinel.config import get_settings
-from sentinel.data.watchlist import watchlist_text
 from sentinel.graphs.state import AskState, RunContext
 from sentinel.models import get_chat_model
 from sentinel.tools import TOOLS
@@ -30,8 +29,8 @@ from sentinel.tools import TOOLS
 SYSTEM_PROMPT = """You are Sentinel, a financial research assistant for an individual investor. \
 Today is {today}.
 
-You cover these companies:
-{watchlist}
+You can look up any company that files with the SEC, by ticker. You follow these closely \
+(coverage): {coverage}.
 
 How to answer:
 - Use the tools for every figure: prices from get_stock_quote, company facts from \
@@ -41,7 +40,7 @@ list_sec_filings. Call several tools at once when you need several independent f
 an error, say what is missing instead of guessing.
 - Give the period for every financial figure (for example "fiscal year ended 2026-01-25") and \
 cite the source: the SEC filing link for reported results, "Finnhub, as of <time>" for prices.
-- For companies not on the list, say they are not covered yet.
+- If a ticker can't be found, say so; don't guess another company.
 - Be clear and concise. Do not give personalised investment advice or buy/sell \
 recommendations; explain the facts and trade-offs instead."""
 
@@ -82,7 +81,9 @@ async def agent(state: AskState, runtime: Runtime[RunContext]) -> dict[str, Any]
     ctx = runtime.context or RunContext()
     settings = get_settings()
     model = get_chat_model(ctx.tier, reasoning_effort=ctx.reasoning_effort)
-    prompt = SYSTEM_PROMPT.format(today=date.today().isoformat(), watchlist=watchlist_text())
+    prompt = SYSTEM_PROMPT.format(
+        today=date.today().isoformat(), coverage=", ".join(settings.coverage)
+    )
 
     # Tools stay bound on the last round too: providers reject a history that contains tool
     # calls when no tools are defined. tool_choice "none" stops new calls instead.

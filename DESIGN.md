@@ -5,7 +5,7 @@ request as any change that affects them.
 
 ## Goals
 
-- Answer research questions about a watchlist of companies, grounded in SEC filings and market
+- Answer research questions about public companies, grounded in SEC filings and market
   data, with citations.
 - Run research autonomously (on a schedule or when an event fires) and publish briefings after
   compliance checks and human approval.
@@ -45,7 +45,8 @@ already understand. The API exposes it as `/v1/ask` (JSON) and `/v1/ask/stream` 
 Data layer (`src/sentinel/data/`): small async clients for SEC EDGAR and Finnhub on one HTTP
 helper (timeouts, retries on network errors, 429 and 5xx, a 10-requests-a-second gap for the
 SEC, an in-memory TTL cache). Numbers in reported results come from XBRL facts, never from
-model memory or RAG text.
+model memory or RAG text. Tools accept any SEC-registered ticker; `SENTINEL_COVERAGE` names the
+companies followed closely, whose filings Phase 3 indexes.
 
 ### Target graph (Phases 4 to 7)
 
@@ -113,3 +114,4 @@ model memory or RAG text.
 | 2026-10-25 | Production checks at startup instead of runtime checks | A misconfigured deploy should fail its health check and never serve traffic; development keeps the convenient defaults |
 | 2026-10-25 | Hand-written agent loop (`agent` + `ToolNode`) instead of `create_agent` | Same few lines, but every step is visible and the graph grows into the supervisor design without swapping abstractions |
 | 2026-10-25 | Numbers from XBRL company facts, dedupe by latest filing, ~3-month periods only for quarters | Comparatives and year-to-date figures otherwise produce wrong "quarterly" numbers |
+| 2026-10-25 | Any SEC-registered ticker for live tools; a configurable *coverage* list for depth | The fixed watchlist mixed two ideas. Live lookups are cheap and need no list (CIK from the SEC ticker file); coverage drives what RAG indexes. Per-user watchlists arrive with authentication (Phase 6) |

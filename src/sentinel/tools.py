@@ -16,10 +16,14 @@ from langchain_core.tools import BaseTool, tool
 
 from sentinel.config import get_settings
 from sentinel.data import edgar, finnhub
+from sentinel.data.companies import Company, normalize_ticker
 from sentinel.data.http import DataSourceError
-from sentinel.data.watchlist import resolve
 
 log = logging.getLogger("sentinel.tools")
+
+
+async def _sec_company(ticker: str) -> Company:
+    return await edgar.lookup_company(normalize_ticker(ticker), get_settings())
 
 
 async def _run(name: str, fetch: Callable[[], Awaitable[Any]]) -> str:
@@ -34,12 +38,14 @@ async def _run(name: str, fetch: Callable[[], Awaitable[Any]]) -> str:
 
 @tool(parse_docstring=True)
 async def get_stock_quote(ticker: str) -> str:
-    """Latest stock price and today's change for a watchlist company (Finnhub; may be delayed).
+    """Latest stock price and today's change (Finnhub; may be delayed a few minutes).
 
     Args:
         ticker: Stock ticker, for example "NVDA".
     """
-    return await _run("get_stock_quote", lambda: finnhub.quote(resolve(ticker), get_settings()))
+    return await _run(
+        "get_stock_quote", lambda: finnhub.quote(normalize_ticker(ticker), get_settings())
+    )
 
 
 @tool(parse_docstring=True)
@@ -50,7 +56,7 @@ async def get_company_profile(ticker: str) -> str:
         ticker: Stock ticker, for example "AMD".
     """
     return await _run(
-        "get_company_profile", lambda: finnhub.profile(resolve(ticker), get_settings())
+        "get_company_profile", lambda: finnhub.profile(normalize_ticker(ticker), get_settings())
     )
 
 
@@ -69,10 +75,11 @@ async def get_financials(
         periods: How many periods to return, 1 to 8.
     """
     count = max(1, min(periods, 8))
-    return await _run(
-        "get_financials",
-        lambda: edgar.financials(resolve(ticker), period, count, get_settings()),
-    )
+
+    async def fetch() -> Any:
+        return await edgar.financials(await _sec_company(ticker), period, count, get_settings())
+
+    return await _run("get_financials", fetch)
 
 
 @tool(parse_docstring=True)
@@ -87,10 +94,12 @@ async def list_sec_filings(
         limit: How many filings to return, 1 to 20.
     """
     count = max(1, min(limit, 20))
-    return await _run(
-        "list_sec_filings",
-        lambda: edgar.recent_filings(resolve(ticker), form_types, count, get_settings()),
-    )
+
+    async def fetch() -> Any:
+        company = await _sec_company(ticker)
+        return await edgar.recent_filings(company, form_types, count, get_settings())
+
+    return await _run("list_sec_filings", fetch)
 
 
 TOOLS: list[BaseTool] = [get_stock_quote, get_company_profile, get_financials, list_sec_filings]
