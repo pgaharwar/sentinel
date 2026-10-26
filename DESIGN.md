@@ -5,6 +5,10 @@ request as any change that affects them.
 
 ## Goals
 
+Sentinel is first a **learning project**: every pipeline (agent loop, RAG, evaluation,
+autonomous runs) is built in explicit, readable steps, so each concept can be followed and
+run on its own. See "Learning first" in `CLAUDE.md`.
+
 - Answer research questions about public companies, grounded in SEC filings and market
   data, with citations.
 - Run research autonomously (on a schedule or when an event fires) and publish briefings after

@@ -4,6 +4,24 @@ Sentinel is a LangGraph financial research agent: a chat API, autonomous runs on
 trigger, and (later) its own MCP server. Read `DESIGN.md` for the architecture and roadmap before
 making changes.
 
+## Learning first
+
+This project is for **learning** agentic and RAG systems, not for shipping a finished product.
+Every change should make the concepts easier to follow, not harder.
+
+- **One concept, one place.** Each pipeline stage (load, split, embed, store, retrieve,
+  rerank, generate, evaluate) is its own small, clearly named function or module, so you can
+  read the pipeline in order and run each step on its own.
+- **Show the mechanism.** Prefer a few explicit lines over a library wrapper that hides the
+  concept being learned. Use a library when it *is* the concept (LangGraph, pgvector) or when
+  writing it ourselves teaches nothing.
+- **Explain as you go.** Module docstrings say what the step does, why it exists and what the
+  common alternatives are. Non-obvious choices get a comment or a DESIGN decision row.
+- **Build in visible steps.** Add one stage at a time, each with a way to see its output
+  (a CLI command, a test or a trace), before adding the next.
+- **Don't over-build.** No features, options or abstractions "for later". Production
+  hardening comes after the concepts are clear.
+
 ## How we work
 
 - **Small, iterative changes.** One feature or fix per branch and pull request. Branch names:
