@@ -157,5 +157,22 @@ To understand how every file was made, rebuild Phase 1 yourself with
 Without Docker you can run the API directly: `uv run uvicorn sentinel.api.app:app --reload`
 (set `SENTINEL_DATABASE_URL` to a reachable Postgres for `/health/ready`).
 
+### Debugging in PyCharm
+
+The repo ships shared run configurations in `.run/`; they appear in PyCharm's run menu once the
+interpreter is set to `.venv/bin/python` (run `make setup` first).
+
+| Configuration | Runs | Use it to |
+| --- | --- | --- |
+| API (debug) | `uvicorn sentinel.api.app:app --port 8000` | Debug real requests. First run `docker compose stop app` so port 8000 is free; Postgres and Langfuse keep running in Docker |
+| smoke | `sentinel smoke` | Step through one real question, no server needed |
+| rag load NVDA | `sentinel rag load NVDA --show 1A` | Step through RAG step 1 on a real filing |
+| agent tests / all tests | pytest | Watch the agent loop on the scripted fake model: free, instant, repeatable |
+
+Good first breakpoints: `agent()` in `graphs/ask.py` (the prompt and messages the model sees),
+`_run()` in `tools.py` (every tool call and result), `extract_financials()` in `data/edgar.py`.
+`.env` is read from the project folder, and its `localhost` addresses already point at the
+Docker services. Run `docker compose start app` when you're done.
+
 Every pull request runs the same checks in GitHub Actions, plus a Docker build. See
 [`docs/CI.md`](docs/CI.md) for how CI is set up and what to do when it fails.
