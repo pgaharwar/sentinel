@@ -19,7 +19,7 @@ from langchain_core.messages import HumanMessage
 from sentinel.config import ReasoningEffort, Tier, get_settings
 from sentinel.graphs.ask import build_ask_graph
 from sentinel.graphs.state import RunContext
-from sentinel.models import ModelConfigError, get_chat_model, missing_provider_keys, spec_for
+from sentinel.models import ModelConfigError, build_chat_model, missing_provider_keys, spec_for
 from sentinel.observability import (
     flush_traces,
     new_trace_handler,
@@ -52,7 +52,7 @@ async def _smoke(tier: Tier, effort: ReasoningEffort | None, question: str) -> i
         return 2
     spec = spec_for(tier, s, reasoning_effort=effort)
     try:
-        get_chat_model(tier, reasoning_effort=effort, settings=s)
+        build_chat_model(spec)  # validate only (cached): rejects an unsupported effort early
     except ModelConfigError as exc:
         print(f"Config error: {exc}", file=sys.stderr)
         return 2
