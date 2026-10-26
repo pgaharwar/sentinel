@@ -1,0 +1,12 @@
+"""Retrieval-augmented generation (RAG) over SEC filings, one module per step:
+
+1. load.py     download a filing and turn its HTML into clean, sectioned text
+2. split.py    cut sections into overlapping chunks            (next)
+3. embed.py    turn chunks into vectors                         (later)
+4. store.py    save chunks and vectors in Postgres (pgvector)   (later)
+5. search.py   vector + keyword search, fused with RRF          (later)
+6. rerank.py   reorder the best candidates                      (later)
+
+Each step can be run on its own from the command line (`sentinel rag ...`) and writes output
+you can open, so you can see what every stage does to the data.
+"""

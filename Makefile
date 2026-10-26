@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup env up down logs ps check lint fmt typecheck test smoke config
+.PHONY: help setup env up down logs ps check lint fmt typecheck test smoke config rag-load
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -44,3 +44,6 @@ smoke: ## One real model call through the graph, inside the running app containe
 
 config: ## Effective model and tracing configuration of the running app
 	docker compose exec app sentinel config
+
+rag-load: ## RAG step 1 for a ticker, e.g. make rag-load T=NVDA FORM=10-Q SHOW=1A
+	docker compose exec app sentinel rag load $(T) --form $(or $(FORM),10-K) $(if $(SHOW),--show $(SHOW))

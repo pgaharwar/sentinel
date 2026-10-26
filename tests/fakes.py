@@ -62,7 +62,8 @@ class Outcomes(list[Any]):
 def mock_transport(
     routes: dict[str, Any], log: list[httpx.Request] | None = None
 ) -> httpx.MockTransport:
-    """Answer requests by URL path. A value is a JSON body, an int status, an exception, or
+    """Answer requests by URL path. A value is a JSON body, a str (HTML), an int status, an
+    exception, or
     `Outcomes([...])` to answer successive requests differently."""
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -77,6 +78,8 @@ def mock_transport(
             raise answer
         if isinstance(answer, int):
             return httpx.Response(answer)
+        if isinstance(answer, str):
+            return httpx.Response(200, text=answer)  # an HTML document
         return httpx.Response(200, json=answer)
 
     return httpx.MockTransport(handler)
