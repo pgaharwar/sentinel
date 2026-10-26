@@ -16,6 +16,20 @@ jobs:
   check:
     name: lint, types, tests
     runs-on: ubuntu-latest
+    # A real Postgres with pgvector for the RAG store tests (tests/test_rag_store.py).
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: sentinel
+          POSTGRES_PASSWORD: sentinel
+          POSTGRES_DB: sentinel_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U sentinel -d sentinel_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      SENTINEL_TEST_DATABASE_URL: postgresql://sentinel:sentinel@localhost:5432/sentinel_test
     steps:
       - uses: actions/checkout@v7
       # setup-uv publishes no floating major tag (v10); pin the exact release.

@@ -148,6 +148,16 @@ make rag-similar T=NVDA Q="export controls"   # top 5 chunks with scores
 # output: .data/vectors/NVDA_10-K_<filed>.json
 ```
 
+**Step 4, store:** save the chunks, their vectors and a keyword index in Postgres (pgvector).
+The whole data model is `src/sentinel/rag/schema.sql`; storing a filing replaces its old chunks
+in one transaction.
+
+```bash
+make rag-store T=NVDA      # chunks + vectors into the chunks table
+make rag-db                # what's stored, per filing
+make psql                  # explore it in SQL
+```
+
 ## API
 
 | Method | Path | Purpose |

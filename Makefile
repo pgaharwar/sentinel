@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup env up down logs ps check lint fmt typecheck test smoke config rag-load rag-split rag-embed rag-similar
+.PHONY: help setup env up down logs ps check lint fmt typecheck test smoke config rag-load rag-split rag-embed rag-similar rag-store rag-db psql
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -45,6 +45,9 @@ smoke: ## One real model call through the graph, inside the running app containe
 config: ## Effective model and tracing configuration of the running app
 	docker compose exec app sentinel config
 
+psql: ## SQL prompt in the app database
+	docker compose exec db psql -U sentinel sentinel
+
 rag-load: ## RAG step 1 for a ticker, e.g. make rag-load T=NVDA FORM=10-Q SHOW=1A
 	docker compose exec app sentinel rag load $(T) --form $(or $(FORM),10-K) $(if $(SHOW),--show $(SHOW))
 
@@ -57,3 +60,9 @@ rag-embed: ## RAG step 3: embed the saved chunks, e.g. make rag-embed T=NVDA
 
 rag-similar: ## Rank chunks against a question, e.g. make rag-similar T=NVDA Q="export controls"
 	docker compose exec app sentinel rag similar $(T) "$(Q)" --form $(or $(FORM),10-K)
+
+rag-store: ## RAG step 4: save embedded chunks in Postgres, e.g. make rag-store T=NVDA
+	docker compose exec app sentinel rag store $(T) --form $(or $(FORM),10-K)
+
+rag-db: ## What's stored in the chunks table
+	docker compose exec app sentinel rag db

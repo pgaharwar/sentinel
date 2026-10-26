@@ -44,12 +44,14 @@ class HashEmbeddings(Embeddings):
     """A fake embedding model for tests and offline runs: no network, no cost, deterministic.
 
     Each word is hashed into one of `dimensions` buckets and counted (the "hashing trick"),
-    then the vector is scaled to length 1. Texts that share words get similar vectors, so
-    similarity search behaves sensibly in tests. Unlike a real model it knows no meaning:
+    then the vector is scaled to length 1. 1,536 buckets by default: the same size as
+    text-embedding-3-small, so fake vectors fit the same database column (step 4).
+    Texts that share words get similar vectors, so similarity search behaves sensibly in
+    tests. Unlike a real model it knows no meaning:
     "revenue" and "sales" are unrelated to it.
     """
 
-    def __init__(self, dimensions: int = 256) -> None:
+    def __init__(self, dimensions: int = 1536) -> None:
         self.dimensions = dimensions
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
