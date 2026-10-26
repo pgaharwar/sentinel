@@ -93,7 +93,7 @@ companies followed closely, whose filings Phase 3 indexes.
 | --- | --- | --- |
 | 1 | Foundation: config, model tiers with reasoning effort, minimal graph, API with streaming, Langfuse, Docker Compose, CI | Done |
 | 2 | First agent: tool-calling loop with Finnhub and EDGAR company-facts tools | Done |
-| 3 | RAG over filings: ingestion, hybrid search, reranking, citations, agentic RAG subgraph | Planned |
+| 3 | RAG over filings: ingestion, hybrid search, reranking, citations, agentic RAG subgraph | In progress (step 1: load) |
 | 4 | Memory and context: Postgres checkpointer, long-term store, history trimming | Planned |
 | 5 | Supervisor and subagents (`Command`, `Send`) | Planned |
 | 6 | Compliance, guardrails, PII masking, authentication, human approval | Planned |
@@ -119,3 +119,5 @@ companies followed closely, whose filings Phase 3 indexes.
 | 2026-10-25 | Hand-written agent loop (`agent` + `ToolNode`) instead of `create_agent` | Same few lines, but every step is visible and the graph grows into the supervisor design without swapping abstractions |
 | 2026-10-25 | Numbers from XBRL company facts, dedupe by latest filing, ~3-month periods only for quarters | Comparatives and year-to-date figures otherwise produce wrong "quarterly" numbers |
 | 2026-10-25 | Any SEC-registered ticker for live tools; a configurable *coverage* list for depth | The fixed watchlist mixed two ideas. Live lookups are cheap and need no list (CIK from the SEC ticker file); coverage drives what RAG indexes. Per-user watchlists arrive with authentication (Phase 6) |
+| 2026-10-25 | RAG pipeline hand-built, one module and one CLI command per step, output saved to `.data/` | Learning first: each stage (load, split, embed, store, search, rerank) can be read, run and inspected on its own instead of hidden inside a framework wrapper |
+| 2026-10-25 | Filings split at their own "Item" headings; the longest occurrence of each heading wins | Sections give every chunk its context ("Item 1A. Risk Factors"); the table of contents repeats every heading with no text under it |

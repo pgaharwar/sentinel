@@ -32,7 +32,22 @@ class DataSourceError(Exception):
     """A data source failed or had no data. The message is shown to the model as-is."""
 
 
-async def get_json(
+async def get_json(url: str, *, source: str, **options: Any) -> Any:
+    """GET a JSON document (retrying transient failures). Raises DataSourceError."""
+    response = await _get(url, source=source, **options)
+    try:
+        return response.json()
+    except ValueError as exc:
+        raise DataSourceError(f"{source} returned something that isn't JSON") from exc
+
+
+async def get_text(url: str, *, source: str, **options: Any) -> str:
+    """GET a text document such as an HTML filing (retrying transient failures)."""
+    response = await _get(url, source=source, **options)
+    return response.text
+
+
+async def _get(
     url: str,
     *,
     source: str,
@@ -40,8 +55,7 @@ async def get_json(
     params: dict[str, str] | None = None,
     timeout_s: float = 15.0,
     retries: int = 2,
-) -> Any:
-    """GET a JSON document, retrying transient failures. Raises DataSourceError."""
+) -> httpx.Response:
     problem = "no response"
     for attempt in range(retries + 1):
         if attempt:
@@ -67,10 +81,7 @@ async def get_json(
             raise DataSourceError(f"{source} has no data for this request")
         if response.is_error:
             raise DataSourceError(f"{source} returned HTTP {response.status_code}")
-        try:
-            return response.json()
-        except ValueError as exc:
-            raise DataSourceError(f"{source} returned something that isn't JSON") from exc
+        return response
 
     log.warning("%s failed after %d attempts: %s (%s)", source, retries + 1, problem, url)
     raise DataSourceError(f"{source} is unavailable right now ({problem})")

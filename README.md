@@ -59,6 +59,7 @@ All settings are environment variables (see [`.env.example`](.env.example)).
 | `SENTINEL_SEC_USER_AGENT` | | Required by SEC EDGAR: your name and email |
 | `SENTINEL_DATA_TIMEOUT_S` | `15` | Timeout per data-source request (retried twice on network errors, 429 and 5xx) |
 | `FINNHUB_API_KEY` | | Finnhub key for quotes and profiles (free tier) |
+| `SENTINEL_DATA_DIR` | `.data` | Where RAG steps write their output |
 | `SENTINEL_COVERAGE` | the 8 above | Comma-separated tickers followed closely (named in the agent prompt; Phase 3 indexes their filings) |
 | `SENTINEL_ALLOW_REQUEST_OVERRIDES` | `true` | Let API callers choose `tier` / `reasoning_effort` per request (must be `false` in prod) |
 | `SENTINEL_DATABASE_URL` | local Postgres | App database (pgvector) |
@@ -106,6 +107,21 @@ SEC's ticker file (cached for a day). A tool that fails (source down, missing ke
 ticker) returns an error message to
 the model instead of crashing the run, so the answer says what is missing. After
 `SENTINEL_MAX_TOOL_ROUNDS` rounds the model must answer with what it has.
+
+## RAG over filings (Phase 3, in progress)
+
+The retrieval pipeline is built one visible step at a time (see `src/sentinel/rag/`). Each step
+runs on its own and writes output you can open in `.data/` (mounted from the app container).
+
+**Step 1, load:** download the latest 10-K or 10-Q, turn its HTML into clean text (hidden XBRL
+data removed, tables as `label | value` rows, curly quotes straightened) and split it at the
+filing's "Item" headings, skipping the table of contents.
+
+```bash
+make rag-load T=NVDA                   # latest 10-K: prints part, item, size and title per section
+make rag-load T=AMD FORM=10-Q SHOW=2   # a 10-Q, and print Item 2 (MD&A) in full
+# output: .data/filings/NVDA_10-K_<filed>.json
+```
 
 ## API
 

@@ -1,8 +1,11 @@
-"""Command line: ``sentinel config`` and ``sentinel smoke``.
+"""Command line: ``sentinel config``, ``sentinel smoke`` and ``sentinel rag ...``.
 
 ``sentinel smoke`` makes one real model call through the graph and prints the answer, token
 usage, latency and (when tracing is on) the Langfuse trace link. Use it after changing models,
 effort levels or keys.
+
+``sentinel rag load NVDA`` runs RAG step 1 (download a filing, clean it, split it into
+sections), prints what it found and saves the result under ``.data/filings/``.
 """
 
 from __future__ import annotations
@@ -17,6 +20,7 @@ from dotenv import load_dotenv
 from langchain_core.messages import HumanMessage
 
 from sentinel.config import ReasoningEffort, Tier, get_settings
+from sentinel.data.http import DataSourceError
 from sentinel.graphs.ask import build_ask_graph, tools_used
 from sentinel.graphs.state import RunContext
 from sentinel.models import ModelConfigError, build_chat_model, missing_provider_keys, spec_for
@@ -28,6 +32,7 @@ from sentinel.observability import (
     trace_url,
     tracing_configured,
 )
+from sentinel.rag import load as rag_load
 
 
 def _print_config() -> int:
@@ -89,6 +94,35 @@ async def _smoke(tier: Tier, effort: ReasoningEffort | None, question: str) -> i
     return 0
 
 
+async def _rag_load(ticker: str, form: str, show: str | None) -> int:
+    settings = get_settings()
+    try:
+        filing = await rag_load.load_filing(ticker, form, settings)
+    except DataSourceError as exc:
+        print(f"Could not load the filing: {exc}", file=sys.stderr)
+        return 1
+    path = rag_load.save(filing, settings.data_dir)
+
+    print(f"{filing.company} ({filing.ticker}) {filing.form}")
+    print(f"filed:  {filing.filed}, period ending {filing.period}")
+    print(f"source: {filing.url}")
+    print(f"saved:  {path}\n")
+    print(f"{'part':4}  {'item':4}  {'chars':>7}  title")
+    for s in filing.sections:
+        print(f"{s.part or '':4}  {s.item:4}  {len(s.text):7,}  {s.title[:70]}")
+    total = sum(len(s.text) for s in filing.sections)
+    print(f"\n{len(filing.sections)} sections, {total:,} characters")
+
+    if show:
+        matches = [s for s in filing.sections if s.item == show.upper()]
+        if not matches:
+            print(f"\nNo item {show!r} in this filing.", file=sys.stderr)
+            return 1
+        for s in matches:
+            print(f"\n--- Part {s.part or '-'}, Item {s.item}. {s.title} ---\n{s.text}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     load_dotenv(override=False)
     parser = argparse.ArgumentParser(prog="sentinel")
@@ -102,10 +136,18 @@ def main(argv: list[str] | None = None) -> int:
         default="What was NVIDIA's revenue in its latest fiscal year, and what is its stock "
         "price now? Cite the sources.",
     )
+    rag = sub.add_parser("rag", help="run RAG pipeline steps one at a time")
+    rag_steps = rag.add_subparsers(dest="step", required=True)
+    load = rag_steps.add_parser("load", help="step 1: download a filing and split it into sections")
+    load.add_argument("ticker")
+    load.add_argument("--form", choices=rag_load.FORMS, default="10-K")
+    load.add_argument("--show", metavar="ITEM", help="also print one section in full, e.g. 1A")
     args = parser.parse_args(argv)
 
     if args.command == "config":
         return _print_config()
+    if args.command == "rag":
+        return asyncio.run(_rag_load(args.ticker, args.form, args.show))
     return asyncio.run(_smoke(Tier(args.tier), args.effort, args.question))
 
 

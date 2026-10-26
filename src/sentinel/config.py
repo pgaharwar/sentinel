@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 from enum import StrEnum
 from functools import lru_cache
+from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import Field, field_validator, model_validator
@@ -88,6 +89,8 @@ class Settings(BaseSettings):
     # ("Sentinel research you@example.com"); requests without one are blocked.
     sec_user_agent: str | None = None
     data_timeout_s: float = Field(default=15.0, gt=0)
+    # Where pipeline steps write their output (filings, chunks), so you can open it.
+    data_dir: Path = Path(".data")
 
     database_url: str = "postgresql://sentinel:sentinel@localhost:5433/sentinel"
 

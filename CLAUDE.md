@@ -43,6 +43,7 @@ Every change should make the concepts easier to follow, not harder.
 | Lint, type-check, test | `make check` |
 | One real model call through the graph | `make smoke` |
 | Show effective model config | `make config` |
+| RAG step 1: load a filing into sections | `make rag-load T=NVDA` |
 
 ## Code style: simple and readable
 
@@ -94,9 +95,10 @@ src/sentinel/
   db.py              Postgres access
   data/              data sources: http.py (retries, cache), edgar.py, finnhub.py, companies.py
   tools.py           agent tools (return JSON or "Error: ..." text, never raise)
+  rag/               RAG pipeline, one module per step (load.py so far)
   graphs/            LangGraph graphs (state.py holds state + RunContext; ask.py is the agent)
   api/               FastAPI app, routes, schemas
-  cli.py             `sentinel config`, `sentinel smoke`
-tests/               pytest suite (fake and scripted models, mocked HTTP; fakes.py)
+  cli.py             `sentinel config`, `sentinel smoke`, `sentinel rag ...`
+tests/               pytest suite (fake and scripted models, mocked HTTP; fakes.py, fixtures/)
 scripts/             developer scripts (init_env.py)
 ```

@@ -21,7 +21,7 @@ from typing import Any, Literal
 
 from sentinel.config import Settings
 from sentinel.data.companies import Company
-from sentinel.data.http import DataSourceError, MinInterval, TTLCache, get_json
+from sentinel.data.http import DataSourceError, MinInterval, TTLCache, get_json, get_text
 from sentinel.data.numbers import per_share, usd
 
 Period = Literal["annual", "quarterly"]
@@ -118,18 +118,27 @@ async def recent_filings(
     return matches[:limit]
 
 
+async def fetch_document(url: str, settings: Settings) -> str:
+    """Download a filing document (HTML) from the SEC archives."""
+    await rate_limit.wait()
+    return await get_text(
+        url, source="SEC EDGAR", headers=_headers(settings), timeout_s=settings.data_timeout_s
+    )
+
+
 async def _get(url: str, settings: Settings) -> Any:
+    await rate_limit.wait()
+    return await get_json(
+        url, source="SEC EDGAR", headers=_headers(settings), timeout_s=settings.data_timeout_s
+    )
+
+
+def _headers(settings: Settings) -> dict[str, str]:
     if not settings.sec_user_agent:
         raise DataSourceError(
             "SEC EDGAR is not configured: set SENTINEL_SEC_USER_AGENT to your name and email"
         )
-    await rate_limit.wait()
-    return await get_json(
-        url,
-        source="SEC EDGAR",
-        headers={"User-Agent": settings.sec_user_agent},
-        timeout_s=settings.data_timeout_s,
-    )
+    return {"User-Agent": settings.sec_user_agent}
 
 
 # --- parsing (pure functions, tested against recorded documents) -----------------------------

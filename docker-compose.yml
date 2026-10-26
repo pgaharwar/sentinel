@@ -18,6 +18,8 @@ services:
       SENTINEL_LANGFUSE_UI_URL: http://localhost:3000  # for links printed to you
     ports:
       - "127.0.0.1:8000:8000"
+    volumes:
+      - ./.data:/app/.data   # pipeline output (filings, chunks) appears in your .data folder
     depends_on:
       db:
         condition: service_healthy
