@@ -1,8 +1,6 @@
 """Finnhub: latest stock quote and company profile (free tier: 60 calls a minute).
 
 API docs: https://finnhub.io/docs/api. The key comes from `FINNHUB_API_KEY`.
-Finnhub answers an unknown symbol with zeros (quote) or `{}` (profile), not an error, so both
-are treated as "no data".
 """
 
 from __future__ import annotations
@@ -22,23 +20,26 @@ QUOTE_TTL_S = 30
 PROFILE_TTL_S = 24 * 3600
 
 
+# Finnhub's short field names -> ours.
+QUOTE_FIELDS = {
+    "c": "price",
+    "d": "change",
+    "dp": "change_percent",
+    "o": "open",
+    "h": "day_high",
+    "l": "day_low",
+    "pc": "previous_close",
+}
+
+
 async def quote(ticker: str, settings: Settings) -> dict[str, Any]:
     async def fetch() -> dict[str, Any]:
         q = await _get("/quote", ticker, settings)
-        if not isinstance(q, dict) or not q.get("c") or not q.get("t"):
+        if not q.get("t"):  # an unknown ticker comes back as all zeros, not as an error
             raise DataSourceError(f"Finnhub has no quote for {ticker}")
-        return {
-            "ticker": ticker,
-            "price": q["c"],
-            "change": q.get("d"),
-            "change_percent": q.get("dp"),
-            "open": q.get("o"),
-            "day_high": q.get("h"),
-            "day_low": q.get("l"),
-            "previous_close": q.get("pc"),
-            "as_of": datetime.fromtimestamp(q["t"], UTC).isoformat(timespec="minutes"),
-            "source": "Finnhub",
-        }
+        fields = {ours: q.get(theirs) for theirs, ours in QUOTE_FIELDS.items()}
+        as_of = datetime.fromtimestamp(q["t"], UTC).isoformat(timespec="minutes")
+        return {"ticker": ticker, **fields, "as_of": as_of, "source": "Finnhub"}
 
     result: dict[str, Any] = await cache.get_or_fetch(f"quote:{ticker}", QUOTE_TTL_S, fetch)
     return result
@@ -47,19 +48,16 @@ async def quote(ticker: str, settings: Settings) -> dict[str, Any]:
 async def profile(ticker: str, settings: Settings) -> dict[str, Any]:
     async def fetch() -> dict[str, Any]:
         p = await _get("/stock/profile2", ticker, settings)
-        if not isinstance(p, dict) or not p.get("name"):
+        if not p.get("name"):  # an unknown ticker comes back as {}
             raise DataSourceError(f"Finnhub has no profile for {ticker}")
-        market_cap = p.get("marketCapitalization")  # in millions of USD
-        shares = p.get("shareOutstanding")  # in millions
+        market_cap = p.get("marketCapitalization")  # Finnhub reports it in millions of USD
         return {
             "ticker": ticker,
             "name": p["name"],
             "exchange": p.get("exchange"),
             "industry": p.get("finnhubIndustry"),
             "market_cap": usd(market_cap * 1e6) if market_cap else None,
-            "shares_outstanding_millions": round(shares, 1) if shares else None,
             "ipo_date": p.get("ipo"),
-            "website": p.get("weburl"),
             "source": "Finnhub",
         }
 

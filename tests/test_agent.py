@@ -65,6 +65,7 @@ async def test_sec_tools_work_for_any_listed_company(monkeypatch: pytest.MonkeyP
                 "form": ["10-K"],
                 "accessionNumber": ["0000320193-25-000079"],
                 "filingDate": ["2025-10-31"],
+                "reportDate": ["2025-09-27"],
                 "primaryDocument": ["aapl-20250927.htm"],
             }
         }

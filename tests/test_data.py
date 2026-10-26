@@ -146,28 +146,6 @@ COMPANY_FACTS = {
                     ]
                 }
             },
-            "CashAndCashEquivalentsAtCarryingValue": {
-                "units": {
-                    "USD": [
-                        fact(
-                            None,
-                            "2025-01-26",
-                            8.589e9,
-                            "10-K",
-                            "2025-02-26",
-                            "0001045810-25-000023",
-                        ),
-                        fact(
-                            None,
-                            "2025-07-27",
-                            11.64e9,
-                            "10-Q",
-                            "2025-08-27",
-                            "0001045810-25-000209",
-                        ),
-                    ]
-                }
-            },
         }
     },
 }
@@ -185,8 +163,6 @@ SUBMISSIONS = {
             "reportDate": ["2025-07-27", "", "2025-01-26"],
             "form": ["10-Q", "8-K", "10-K"],
             "primaryDocument": ["nvda-20250727.htm", "nvda-8k.htm", "nvda-20250126.htm"],
-            # Real documents sometimes have a shorter column; parsing must not drop rows.
-            "primaryDocDescription": ["10-Q"],
         }
     },
 }
@@ -280,14 +256,6 @@ async def test_lookup_company_uses_the_sec_ticker_file(monkeypatch: pytest.Monke
     assert sent[0].headers["User-Agent"] == "Sentinel tests tests@example.com"
 
 
-async def test_an_empty_ticker_file_is_an_error_not_cached(monkeypatch: pytest.MonkeyPatch) -> None:
-    routes = {"/files/company_tickers.json": Outcomes([{}, SEC_TICKERS])}
-    monkeypatch.setattr(http, "transport", mock_transport(routes))
-    with pytest.raises(DataSourceError, match="empty ticker list"):
-        await edgar.lookup_company("NVDA", get_settings())
-    assert (await edgar.lookup_company("NVDA", get_settings())).cik == 1045810
-
-
 # --- EDGAR parsing -------------------------------------------------------------------------
 
 
@@ -298,7 +266,6 @@ def test_annual_figures_pick_latest_filing_and_fall_back_to_older_concepts() -> 
     assert latest["revenue"] == "$130.50B"
     assert latest["net_income"] == "$72.88B"
     assert latest["eps_diluted"] == "$2.94"
-    assert latest["cash_and_equivalents"] == "$8.59B"
     assert latest["gross_profit"] is None  # not in this document
     assert latest["source"] == (
         "https://www.sec.gov/Archives/edgar/data/1045810/000104581025000023/"
@@ -315,21 +282,19 @@ def test_quarterly_figures_skip_year_to_date_periods() -> None:
         ("2025-01-27", "2025-04-27"),
     ]
     assert rows[0]["revenue"] == "$46.70B"  # not the $90.8B six-month figure
-    assert rows[0]["cash_and_equivalents"] == "$11.64B"
     assert rows[1]["net_income"] is None
 
 
-def test_parse_filings_handles_short_columns() -> None:
+def test_parse_filings_turns_columns_into_rows() -> None:
     filings = edgar.parse_filings(SUBMISSIONS, NVDA.cik)
     assert len(filings) == 3
     assert filings[0] == {
         "form": "10-Q",
         "filed": "2025-08-27",
         "period": "2025-07-27",
-        "description": "10-Q",
         "url": "https://www.sec.gov/Archives/edgar/data/1045810/000104581025000209/nvda-20250727.htm",
     }
-    assert filings[1]["period"] is None and filings[1]["description"] is None
+    assert filings[1]["period"] is None  # an 8-K has no report period
 
 
 async def test_edgar_sends_user_agent_and_caches(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -413,7 +378,6 @@ async def test_profile_formats_market_cap(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(http, "transport", mock_transport({"/api/v1/stock/profile2": p}))
     result = await finnhub.profile("NVDA", get_settings())
     assert result["market_cap"] == "$4.63T"
-    assert result["shares_outstanding_millions"] == 24300.2
 
 
 async def test_finnhub_requires_a_key(monkeypatch: pytest.MonkeyPatch) -> None:

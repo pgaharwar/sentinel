@@ -65,7 +65,7 @@ async def get_financials(
     ticker: str, period: Literal["annual", "quarterly"] = "annual", periods: int = 4
 ) -> str:
     """Reported financial results from SEC filings (XBRL): revenue, gross profit, operating
-    income, net income, diluted EPS, R&D, operating cash flow, capex and cash. Newest first;
+    income, net income, diluted EPS, R&D, operating cash flow and capex. Newest first;
     each period includes its dates and a link to the source filing. Quarterly data comes from
     10-Qs, so a fiscal year's fourth quarter is only in the annual figures.
 

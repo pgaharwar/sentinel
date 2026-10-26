@@ -98,7 +98,7 @@ results, and answers with the period and source of every figure. Tools:
 | --- | --- | --- |
 | `get_stock_quote` | Price, change, day range | Finnhub (cached 30 s) |
 | `get_company_profile` | Exchange, industry, market cap, shares | Finnhub (cached 24 h) |
-| `get_financials` | Revenue, gross profit, operating and net income, EPS, R&D, cash flow, capex, cash; annual or quarterly | SEC XBRL company facts (cached 6 h) |
+| `get_financials` | Revenue, gross profit, operating and net income, EPS, R&D, operating cash flow, capex; annual or quarterly | SEC XBRL company facts (cached 6 h) |
 | `list_sec_filings` | Recent 10-K / 10-Q / 8-K with links | SEC submissions (cached 30 min) |
 
 Tickers are cleaned up (`nvda`, `$NVDA`, `brk-b`) and SEC tools find the company's CIK in the
