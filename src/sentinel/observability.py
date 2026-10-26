@@ -41,6 +41,10 @@ def new_trace_handler(settings: Settings) -> Any | None:
     """A fresh Langfuse callback handler for one run, or None when tracing is off."""
     if not tracing_configured(settings):
         return None
+    # Langfuse reads this once, when its client is first created (by the first handler), and
+    # stamps it on every trace so dev, test and prod can be filtered apart. An explicit
+    # LANGFUSE_TRACING_ENVIRONMENT still wins.
+    os.environ.setdefault("LANGFUSE_TRACING_ENVIRONMENT", settings.env)
     from langfuse.langchain import CallbackHandler  # imported lazily: optional at runtime
 
     return CallbackHandler()
