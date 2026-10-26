@@ -10,8 +10,8 @@ it has a short outline of the plan.
 | 1 | Load | Built | `src/sentinel/rag/load.py` |
 | 2 | Split | Built | `src/sentinel/rag/split.py` |
 | 3 | Embed | Built | `src/sentinel/rag/embed.py` |
-| 4 | Store | Next | `rag/store.py` |
-| 5 | Search | Planned | `rag/search.py` |
+| 4 | Store | Built | `src/sentinel/rag/store.py`, `schema.sql` |
+| 5 | Search | Next | `rag/search.py` |
 | 6 | Rerank | Planned | `rag/rerank.py` |
 | 7 | Generate | Planned | a `search_filings` tool for the agent |
 | 8 | Evaluate | Planned | a golden set of questions |
@@ -353,14 +353,116 @@ difference between matching words and matching meaning is the whole point of emb
   trading a little quality for storage and speed.
 - **Which one?** Measured in step 8 on our own questions, not chosen by leaderboard.
 
-## Step 4: Store (planned)
+## Step 4: Store
 
-**Concept:** a vector store keeps each chunk's text, metadata and vector, and finds the nearest
-vectors to a query vector quickly with an approximate index (HNSW is the common one).
+### The concept
 
-**Plan:** one Postgres table with pgvector (already in our stack): chunk text, metadata (ticker,
-form, period, item, URL), the vector with an HNSW index, and a full-text column (`tsvector`) for
-keyword search. Written by hand in SQL, so the schema is visible.
+Step 3 compared a question against every vector in a file. That's fine for one filing, but
+search over thousands of chunks, across companies and years, needs four things a file can't
+give:
+
+1. **An index** that finds the nearest vectors without comparing every one. The common one is
+   **HNSW** (Hierarchical Navigable Small World): a layered graph linking each vector to its near
+   neighbours, which search walks through, jumping long distances at the top layer and refining
+   at the bottom. It's *approximate*: very occasionally it misses a true nearest neighbour, in
+   exchange for being dramatically faster than a full scan on large tables.
+2. **Filters** next to similarity: "only NVDA", "only 10-Ks", "only the latest filing".
+3. **Keyword search** next to vector search (step 5), which needs its own index.
+4. **One shared place** that the API, the CLI and (later) background workers all read.
+
+A **vector database** provides these. pgvector adds them to Postgres: a `vector(n)` column type,
+distance operators (`<=>` is cosine distance, so `1 - (a <=> b)` is cosine similarity), and HNSW
+and IVFFlat indexes. Everything else (filters, transactions, full-text search, backups) is plain
+Postgres.
+
+### What we do
+
+The whole data model is **`src/sentinel/rag/schema.sql`**, plain SQL:
+
+| Column | Holds | Used for |
+| --- | --- | --- |
+| `id` | the stable chunk id from step 2 | primary key |
+| `ticker`, `form`, `filed`, `period`, `part`, `item`, `title`, `url` | metadata | filters and citations |
+| `header`, `text`, `words` | the chunk | showing results, keyword search |
+| `model` | which embedding model made the vector | never comparing vectors from different models |
+| `embedding` | `vector(1536)` | vector search, with an **HNSW** index (`vector_cosine_ops`) |
+| `words_index` | `tsvector`, **generated** from header + text | keyword search, with a **GIN** index |
+
+`words_index` is computed by Postgres on write: it splits the text into normalised words
+("controls" is stored as "control", and common words like "the" are dropped), so step 5 can
+match word forms. Because it's a generated column, it can never drift out of sync with the text.
+
+**`store.py`** writes one filing at a time with `replace_filing()`: inside **one transaction** it
+deletes every chunk of that filing and inserts the new ones. Re-running after a re-split (into
+fewer, bigger chunks, say) leaves no stale chunks behind, and a reader never sees a half-written
+filing. Before writing, it checks there's one vector per chunk and that vectors have 1,536
+numbers (the column size). Vectors travel as text (`'[0.1,0.2,...]'`) and Postgres casts them,
+so there's no extra adapter library.
+
+`create_schema()` runs on every `store`; everything in `schema.sql` is `IF NOT EXISTS`, so
+that's safe.
+
+**The proof that the index does what step 3 did by hand:** a test stores four chunks, asks
+Postgres for `ORDER BY embedding <=> question`, and checks that it returns the **same order and
+the same scores** (within 0.0001, since pgvector stores 32-bit floats) as `most_similar()`.
+
+### Run it
+
+```bash
+make rag-store T=NVDA      # save NVDA's embedded chunks (steps 1 to 3 first)
+make rag-db                # what's stored: one line per filing, plus the table size
+make psql                  # a SQL prompt in the app database
+```
+
+Real output on the sample filing:
+
+```text
+stored:   6 chunks of NVDA 10-K filed 2025-02-26
+replaced: 0 rows from an earlier run
+
+ticker  form  filed       chunks     words  model
+NVDA    10-K  2025-02-26       6       292  fake:hash
+
+table size with indexes: 208 kB
+```
+
+Things to try at the `psql` prompt:
+
+```sql
+\d chunks                                              -- the table and its four indexes
+SELECT item, title, count(*) FROM chunks WHERE ticker = 'NVDA' GROUP BY 1, 2;
+SELECT id, left(text, 80) FROM chunks
+ WHERE words_index @@ plainto_tsquery('english', 'export control');   -- keyword search
+EXPLAIN SELECT id FROM chunks ORDER BY embedding <=> (SELECT embedding FROM chunks LIMIT 1) LIMIT 5;
+```
+
+The last one shows the plan Postgres picks. On a handful of rows it scans the table, which is
+faster than using the index; once the table holds many thousands of chunks it switches to the
+HNSW index.
+
+### Tests that need Postgres
+
+`tests/test_rag_store.py` runs against a real Postgres with pgvector when
+`SENTINEL_TEST_DATABASE_URL` is set, and skips those tests otherwise. CI provides a pgvector
+service, so they run on every pull request. To run them locally against the stack's database
+server (they drop and recreate the `chunks` table, so they **refuse** any database whose name
+doesn't end in `_test`):
+
+```bash
+docker compose exec db createdb -U sentinel sentinel_test       # once
+SENTINEL_TEST_DATABASE_URL=postgresql://sentinel:<SENTINEL_DB_PASSWORD from .env>@localhost:5433/sentinel_test make test
+```
+
+### Alternatives
+
+- **Dedicated vector databases** (Qdrant, Weaviate, Milvus, Pinecone): built for vectors at very
+  large scale, with their own filtering and hybrid search; one more system to run.
+- **Elasticsearch / OpenSearch:** strong keyword search with vector fields added.
+- **LangChain's `PGVector` / `PGVectorStore`:** manages a table like ours for you; convenient,
+  but the schema and queries are hidden.
+- **Index choices:** IVFFlat (faster to build, needs data before building, less accurate) instead
+  of HNSW; `halfvec` (16-bit) to halve storage, and to index vectors over 2,000 numbers such as
+  text-embedding-3-large's 3,072, which a plain `vector` HNSW index can't take.
 
 ## Step 5: Search (planned)
 

@@ -142,7 +142,7 @@ def test_embed_saves_one_vector_per_chunk(
 ) -> None:
     out = capsys.readouterr().out
     assert "model:   fake:hash" in out and "sent in 1 request\n" in out
-    assert "vectors: 256 numbers each" in out
+    assert "vectors: 1536 numbers each" in out
     saved = read_vectors(indexed_sample / "vectors" / "NVDA_10-K_2025-02-26.json")
     assert len(saved.vectors) == len(saved.chunk_ids) == 6
 

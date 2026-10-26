@@ -9,6 +9,7 @@ sections), prints what it found and saves the result under ``.data/filings/``.
 ``sentinel rag split NVDA`` runs step 2 on that saved filing and writes ``.data/chunks/``.
 ``sentinel rag embed NVDA`` runs step 3 on those chunks and writes ``.data/vectors/``;
 ``sentinel rag similar NVDA "question"`` ranks the chunks against a question with them.
+``sentinel rag store NVDA`` runs step 4: chunks and vectors into Postgres (``rag db`` lists them).
 """
 
 from __future__ import annotations
@@ -19,8 +20,9 @@ import math
 import sys
 import time
 from pathlib import Path
-from typing import get_args
+from typing import Any, get_args
 
+import psycopg
 from dotenv import load_dotenv
 from langchain_core.messages import HumanMessage
 
@@ -40,6 +42,7 @@ from sentinel.observability import (
 from sentinel.rag import embed as rag_embed
 from sentinel.rag import load as rag_load
 from sentinel.rag import split as rag_split
+from sentinel.rag import store as rag_store
 
 
 def _print_config() -> int:
@@ -201,7 +204,11 @@ async def _rag_embed(ticker: str, form: str) -> int:
     return 0
 
 
-async def _rag_similar(ticker: str, form: str, question: str, top: int) -> int:
+def _embedded_chunks(
+    ticker: str, form: str
+) -> tuple[list[rag_split.Chunk], rag_embed.SavedVectors] | None:
+    """The newest saved chunks and their vectors, or None (with a message) if they're missing
+    or out of date."""
     settings = get_settings()
     chunks_path = _latest(settings.data_dir / "chunks", ticker, form, ".jsonl")
     vectors_path = (
@@ -209,9 +216,21 @@ async def _rag_similar(ticker: str, form: str, question: str, top: int) -> int:
     )
     if chunks_path is None or vectors_path is None or not vectors_path.exists():
         print(f"No vectors for {ticker.upper()} {form}: run `sentinel rag embed {ticker}` first.")
-        return 1
+        return None
     chunks = rag_split.read_chunks(chunks_path)
     saved = rag_embed.read_vectors(vectors_path)
+    if saved.chunk_ids != [c.id for c in chunks]:
+        print("The chunks changed since they were embedded: run `sentinel rag embed` again.")
+        return None
+    return chunks, saved
+
+
+async def _rag_similar(ticker: str, form: str, question: str, top: int) -> int:
+    settings = get_settings()
+    embedded = _embedded_chunks(ticker, form)
+    if embedded is None:
+        return 1
+    chunks, saved = embedded
     if saved.model != settings.embedding_model:
         print(
             f"The chunks were embedded with {saved.model}, but the question would be embedded "
@@ -219,9 +238,6 @@ async def _rag_similar(ticker: str, form: str, question: str, top: int) -> int:
             f"compared: run `sentinel rag embed {ticker}` again.",
             file=sys.stderr,
         )
-        return 1
-    if saved.chunk_ids != [c.id for c in chunks]:
-        print("The chunks changed since they were embedded: run `sentinel rag embed` again.")
         return 1
 
     question_vector = await rag_embed.embed_question(question, settings)
@@ -235,6 +251,64 @@ async def _rag_similar(ticker: str, form: str, question: str, top: int) -> int:
         print(f"{rank:4}  {score:5.3f}  {chunk.id}  ({chunk.title[:40]})")
         print(f"{'':13}{preview}...")
     return 0
+
+
+def _where(database_url: str) -> str:
+    """host:port/database from a URL, without the password, for messages."""
+    return database_url.rsplit("@", 1)[-1]
+
+
+async def _rag_store(ticker: str, form: str) -> int:
+    settings = get_settings()
+    embedded = _embedded_chunks(ticker, form)
+    if embedded is None:
+        return 1
+    chunks, saved = embedded
+    try:
+        conn = await rag_store.connect(settings.database_url)
+    except psycopg.OperationalError:
+        where = _where(settings.database_url)
+        print(f"Can't reach Postgres at {where}: is the stack up (`make up`)?", file=sys.stderr)
+        return 1
+    async with conn:
+        await rag_store.create_schema(conn)
+        try:
+            deleted, inserted = await rag_store.replace_filing(
+                conn, chunks, saved.vectors, saved.model
+            )
+        except rag_store.StoreError as exc:
+            print(f"Can't store: {exc}", file=sys.stderr)
+            return 1
+        first = chunks[0]
+        print(f"stored:   {inserted} chunks of {first.ticker} {first.form} filed {first.filed}")
+        print(f"replaced: {deleted} rows from an earlier run\n")
+        await _print_inventory(conn)
+    return 0
+
+
+async def _rag_db() -> int:
+    settings = get_settings()
+    try:
+        conn = await rag_store.connect(settings.database_url)
+    except psycopg.OperationalError:
+        where = _where(settings.database_url)
+        print(f"Can't reach Postgres at {where}: is the stack up (`make up`)?", file=sys.stderr)
+        return 1
+    async with conn:
+        await rag_store.create_schema(conn)
+        await _print_inventory(conn)
+    return 0
+
+
+async def _print_inventory(conn: psycopg.AsyncConnection[Any]) -> None:
+    rows = await rag_store.inventory(conn)
+    if not rows:
+        print("The chunks table is empty: run `sentinel rag store TICKER`.")
+        return
+    print(f"{'ticker':6}  {'form':4}  {'filed':10}  {'chunks':>6}  {'words':>8}  model")
+    for ticker, form, filed, model, count, words in rows:
+        print(f"{ticker:6}  {form:4}  {filed!s:10}  {count:6}  {words:8,}  {model}")
+    print(f"\ntable size with indexes: {await rag_store.table_size(conn)}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -270,6 +344,10 @@ def main(argv: list[str] | None = None) -> int:
     similar.add_argument("question")
     similar.add_argument("--form", choices=rag_load.FORMS, default="10-K")
     similar.add_argument("--top", type=int, default=5)
+    store = rag_steps.add_parser("store", help="step 4: save the embedded chunks in Postgres")
+    store.add_argument("ticker")
+    store.add_argument("--form", choices=rag_load.FORMS, default="10-K")
+    rag_steps.add_parser("db", help="what's stored in the chunks table")
     args = parser.parse_args(argv)
 
     if args.command == "config":
@@ -282,6 +360,10 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_rag_embed(args.ticker, args.form))
     if args.command == "rag" and args.step == "similar":
         return asyncio.run(_rag_similar(args.ticker, args.form, args.question, args.top))
+    if args.command == "rag" and args.step == "store":
+        return asyncio.run(_rag_store(args.ticker, args.form))
+    if args.command == "rag" and args.step == "db":
+        return asyncio.run(_rag_db())
     return asyncio.run(_smoke(Tier(args.tier), args.effort, args.question))
 
 

@@ -10,7 +10,7 @@ runs two jobs on them at the same time:
 
 | Job | What it checks | Typical time |
 | --- | --- | --- |
-| `lint, types, tests` | ruff lint, ruff format, mypy `--strict`, pytest | ~30 s |
+| `lint, types, tests` | ruff lint, ruff format, mypy `--strict`, pytest (with a pgvector Postgres for the database tests) | ~45 s |
 | `image builds, compose file valid` | `docker-compose.yml` is valid, the `Dockerfile` builds | ~35 s |
 
 Both must be green before a pull request is merged (see the rules in [`CLAUDE.md`](../CLAUDE.md)).
@@ -142,6 +142,12 @@ jobs:
 | `pytest` | The test suite, on the fake model: no keys, no network. |
 
 Every step runs in order; the first failing step stops the job and marks it red.
+
+**A database for the database tests.** The job also declares a `services:` block: GitHub starts
+a `pgvector/pgvector:pg17` container next to the runner, waits for its health check, and the job
+reaches it on `localhost:5432`. The job's `env:` sets `SENTINEL_TEST_DATABASE_URL` to it, which
+turns on the tests in `tests/test_rag_store.py` (without it they're skipped). See the workflow
+file for the exact block.
 
 ## Step 7: job 2, the Docker image and compose file
 
