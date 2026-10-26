@@ -11,8 +11,10 @@ turns into trace attributes.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
+from datetime import UTC, datetime
 from typing import Any
 
 from langchain_core.runnables import RunnableConfig
@@ -22,11 +24,37 @@ from sentinel.config import Settings
 log = logging.getLogger("sentinel")
 
 
-def configure_logging(level: str) -> None:
-    logging.basicConfig(
-        level=level.upper(),
-        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+class JsonFormatter(logging.Formatter):
+    """One JSON object per line, which log collectors (Loki, CloudWatch, Datadog) parse."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        entry: dict[str, Any] = {
+            "ts": datetime.fromtimestamp(record.created, UTC).isoformat(timespec="milliseconds"),
+            "level": record.levelname,
+            "logger": record.name,
+            "message": record.getMessage(),
+        }
+        if record.exc_info:
+            entry["exc"] = self.formatException(record.exc_info)
+        return json.dumps(entry, default=str)
+
+
+def configure_logging(level: str, *, json_logs: bool = False) -> None:
+    """Plain text for development, JSON lines in production."""
+    handler = logging.StreamHandler()
+    handler.setFormatter(
+        JsonFormatter()
+        if json_logs
+        else logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s")
     )
+    logging.basicConfig(level=level.upper(), handlers=[handler])
+    if json_logs:
+        # uvicorn installs its own text handlers before the app starts. Send its server and
+        # access logs through the root handler instead, so every line is JSON.
+        for name in ("uvicorn", "uvicorn.access"):
+            uv_log = logging.getLogger(name)
+            uv_log.handlers.clear()
+            uv_log.propagate = True
 
 
 def tracing_configured(settings: Settings) -> bool:

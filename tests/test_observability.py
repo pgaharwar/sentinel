@@ -22,15 +22,15 @@ def tracing_on(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_trace_environment_follows_sentinel_env(tracing_on: None) -> None:
-    assert new_trace_handler(Settings(_env_file=None, env="prod", tracing_enabled=True))
-    assert os.environ[ENV_VAR] == "prod"
+    assert new_trace_handler(Settings(_env_file=None, env="dev", tracing_enabled=True))
+    assert os.environ[ENV_VAR] == "dev"
 
 
 def test_explicit_langfuse_environment_wins(
     tracing_on: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv(ENV_VAR, "staging")
-    new_trace_handler(Settings(_env_file=None, env="prod", tracing_enabled=True))
+    new_trace_handler(Settings(_env_file=None, env="dev", tracing_enabled=True))
     assert os.environ[ENV_VAR] == "staging"
 
 

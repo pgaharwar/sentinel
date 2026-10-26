@@ -45,7 +45,7 @@ All settings are environment variables (see [`.env.example`](.env.example)).
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `SENTINEL_ENV` | `dev` | `dev`, `test` or `prod`. Added to trace tags and used as the Langfuse environment, so traces from each can be filtered apart |
+| `SENTINEL_ENV` | `dev` | `dev`, `test` or `prod`. Added to trace tags and used as the Langfuse environment, so traces from each can be filtered apart. `prod` also turns on the production checks below |
 | `SENTINEL_FAST_MODEL` | `openai:gpt-6-luna` | Default model for every step (`<provider>:<model>`) |
 | `SENTINEL_FAST_REASONING_EFFORT` | `low` | Reasoning effort for the fast tier; blank = model default |
 | `SENTINEL_STRONG_MODEL` | `openai:gpt-6.1-sol` | Model for steps that need more capability |
@@ -53,7 +53,7 @@ All settings are environment variables (see [`.env.example`](.env.example)).
 | `SENTINEL_MODEL_TIMEOUT_S` | `60` | Per-call timeout |
 | `SENTINEL_MODEL_MAX_RETRIES` | `2` | Provider retries per call |
 | `SENTINEL_RECURSION_LIMIT` | `25` | Max graph steps per run |
-| `SENTINEL_ALLOW_REQUEST_OVERRIDES` | `true` | Let API callers choose `tier` / `reasoning_effort` per request |
+| `SENTINEL_ALLOW_REQUEST_OVERRIDES` | `true` | Let API callers choose `tier` / `reasoning_effort` per request (must be `false` in prod) |
 | `SENTINEL_DATABASE_URL` | local Postgres | App database (pgvector) |
 | `SENTINEL_TRACING_ENABLED` | `true` | Send traces to Langfuse when its keys are set |
 | `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | | Provider keys, read by the SDKs |
@@ -70,6 +70,13 @@ SENTINEL_FAST_MODEL=anthropic:claude-haiku-5-5
 SENTINEL_STRONG_MODEL=anthropic:claude-sonnet-5-5
 ANTHROPIC_API_KEY=...
 ```
+
+**Production checks.** With `SENTINEL_ENV=prod` the app refuses to start, listing every problem at
+once, if a tier uses a `fake:` test model, if tracing is disabled or the Langfuse keys are
+missing, or if per-request overrides are allowed. Logs are then written as JSON lines (one object
+per line, uvicorn's access log included; only uvicorn's first two startup lines stay plain text).
+In every environment, a model id or reasoning effort the model doesn't support stops startup
+rather than failing the first request.
 
 ## API
 

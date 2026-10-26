@@ -158,6 +158,14 @@ def get_chat_model(
     return build_chat_model(spec_for(tier, settings, reasoning_effort=reasoning_effort))
 
 
+def check_model_config(settings: Settings | None = None) -> None:
+    """Build every tier's model once, so a bad model id or an effort the model doesn't support
+    fails at startup instead of on the first request. Raises ``ModelConfigError``. The models
+    are cached, so this also makes the first request faster."""
+    for tier in Tier:
+        build_chat_model(spec_for(tier, settings))
+
+
 def missing_provider_keys(settings: Settings | None = None) -> list[str]:
     """Environment variables that configured providers need but that are not set."""
     s = settings or get_settings()

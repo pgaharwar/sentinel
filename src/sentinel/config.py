@@ -12,11 +12,12 @@ change, never a code change.
 
 from __future__ import annotations
 
+import logging
 from enum import StrEnum
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ReasoningEffort = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]
@@ -50,6 +51,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    # "prod" turns on the production checks below and JSON logs.
     env: Literal["dev", "test", "prod"] = "dev"
     log_level: str = "INFO"
 
@@ -79,6 +81,14 @@ class Settings(BaseSettings):
     def _blank_effort_means_model_default(cls, value: object) -> object:
         return None if value in ("", None) else value
 
+    @field_validator("log_level")
+    @classmethod
+    def _known_log_level(cls, value: str) -> str:
+        level = value.upper()
+        if level not in logging.getLevelNamesMapping():
+            raise ValueError("log_level must be one of DEBUG, INFO, WARNING, ERROR, CRITICAL")
+        return level
+
     @field_validator("fast_model", "strong_model")
     @classmethod
     def _model_has_provider_prefix(cls, value: str) -> str:
@@ -86,6 +96,25 @@ class Settings(BaseSettings):
         if not sep or not provider or not name:
             raise ValueError("model must look like '<provider>:<model>', e.g. 'openai:gpt-6-luna'")
         return value
+
+    @model_validator(mode="after")
+    def _production_is_safe(self) -> Settings:
+        """In prod, refuse settings that are fine for development but unsafe in production.
+        Every problem is listed at once, so one restart fixes them all."""
+        if self.env != "prod":
+            return self
+        problems = [
+            f"SENTINEL_{tier.upper()}_MODEL is the fake test model ({self.model_for(tier)})"
+            for tier in Tier
+            if self.model_for(tier).startswith("fake:")
+        ]
+        if not self.tracing_enabled:
+            problems.append("SENTINEL_TRACING_ENABLED must be true")
+        if self.allow_request_overrides:
+            problems.append("SENTINEL_ALLOW_REQUEST_OVERRIDES must be false")
+        if problems:
+            raise ValueError("unsafe settings for SENTINEL_ENV=prod: " + "; ".join(problems))
+        return self
 
     def model_for(self, tier: Tier) -> str:
         return self.fast_model if tier is Tier.FAST else self.strong_model
