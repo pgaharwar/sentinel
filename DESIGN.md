@@ -93,7 +93,7 @@ companies followed closely, whose filings Phase 3 indexes.
 | --- | --- | --- |
 | 1 | Foundation: config, model tiers with reasoning effort, minimal graph, API with streaming, Langfuse, Docker Compose, CI | Done |
 | 2 | First agent: tool-calling loop with Finnhub and EDGAR company-facts tools | Done |
-| 3 | RAG over filings: ingestion, hybrid search, reranking, citations, agentic RAG subgraph | In progress (steps 1-4: load, split, embed, store) |
+| 3 | RAG over filings: ingestion, hybrid search, reranking, citations, agentic RAG subgraph | In progress (steps 1-5: load, split, embed, store, search) |
 | 4 | Memory and context: Postgres checkpointer, long-term store, history trimming | Planned |
 | 5 | Supervisor and subagents (`Command`, `Send`) | Planned |
 | 6 | Compliance, guardrails, PII masking, authentication, human approval | Planned |
@@ -126,3 +126,4 @@ companies followed closely, whose filings Phase 3 indexes.
 | 2026-10-26 | Embeddings: `openai:text-embedding-3-small` by config (`SENTINEL_EMBEDDING_MODEL`), batches of 64, a hashing fake for tests, saved vectors record their model | Cheapest current OpenAI model to start; the choice is measured in step 8. Recording the model prevents silently comparing vectors from different models |
 | 2026-10-26 | One `chunks` table in Postgres: metadata, the embedding model, `vector(1536)` with HNSW, a generated `tsvector` with GIN; writes replace a whole filing in one transaction | The data model fits in one readable SQL file; storing the model prevents mixing vector spaces; replacing per filing leaves no stale chunks after a re-split |
 | 2026-10-26 | Database tests against a real Postgres (CI service), only on databases named `*_test` | Mocking SQL would test nothing; the name guard protects real data from the tests' DROP TABLE |
+| 2026-10-26 | Hybrid search: 20 vector + 20 keyword candidates, merged with RRF (k=60); keyword words ORed; `hnsw.ef_search` 100 | RRF needs no tuning and ignores incomparable score scales; AND-ed keywords fail on natural questions; a wider HNSW search keeps filtered results complete |

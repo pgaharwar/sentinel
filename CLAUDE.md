@@ -48,6 +48,7 @@ Every change should make the concepts easier to follow, not harder.
 | RAG step 2: split it into chunks | `make rag-split T=NVDA` |
 | RAG step 3: embed the chunks; rank them against a question | `make rag-embed T=NVDA`, `make rag-similar T=NVDA Q="..."` |
 | RAG step 4: store them in Postgres; list what's stored | `make rag-store T=NVDA`, `make rag-db` |
+| RAG step 5: hybrid search (vector + keyword, RRF) | `make rag-search Q="..." T=NVDA` |
 | SQL prompt in the app database | `make psql` |
 
 ## Code style: simple and readable
@@ -89,9 +90,9 @@ easy to follow. It doesn't have to be perfect; it has to be simple.
 - Unit tests run on the fake models (`fake:<label>` chat models and the `fake:hash`
   embedder, set in `tests/conftest.py`): no API keys, no network, deterministic. Every new
   node, route or tool gets tests.
-- Database tests (`tests/test_rag_store.py`) run against a real Postgres with pgvector when
-  `SENTINEL_TEST_DATABASE_URL` names a database ending in `_test`, and skip otherwise. CI
-  provides one.
+- Database tests (`tests/test_rag_store.py`, `tests/test_rag_search.py`) run against a real
+  Postgres with pgvector when `SENTINEL_TEST_DATABASE_URL` names a database ending in `_test`,
+  and skip otherwise. CI provides one.
 - Anything that needs a real model or service is an explicit opt-in (for now: `make smoke`).
 
 ## Layout
@@ -104,7 +105,7 @@ src/sentinel/
   db.py              Postgres access
   data/              data sources: http.py (retries, cache), edgar.py, finnhub.py, companies.py
   tools.py           agent tools (return JSON or "Error: ..." text, never raise)
-  rag/               RAG pipeline, one module per step (load, split, embed, store + schema.sql)
+  rag/               RAG pipeline, one module per step (load, split, embed, store, search)
   graphs/            LangGraph graphs (state.py holds state + RunContext; ask.py is the agent)
   api/               FastAPI app, routes, schemas
   cli.py             `sentinel config`, `sentinel smoke`, `sentinel rag ...`

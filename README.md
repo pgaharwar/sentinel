@@ -158,6 +158,13 @@ make rag-db                # what's stored, per filing
 make psql                  # explore it in SQL
 ```
 
+**Step 5, search:** vector search (meaning) and keyword search (words) side by side, merged
+with Reciprocal Rank Fusion, with optional ticker and form filters.
+
+```bash
+make rag-search Q="export controls" T=NVDA   # vector, keyword and fused rankings
+```
+
 ## API
 
 | Method | Path | Purpose |

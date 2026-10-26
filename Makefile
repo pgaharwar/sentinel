@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup env up down logs ps check lint fmt typecheck test smoke config rag-load rag-split rag-embed rag-similar rag-store rag-db psql
+.PHONY: help setup env up down logs ps check lint fmt typecheck test smoke config rag-load rag-split rag-embed rag-similar rag-store rag-db rag-search psql
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -66,3 +66,6 @@ rag-store: ## RAG step 4: save embedded chunks in Postgres, e.g. make rag-store 
 
 rag-db: ## What's stored in the chunks table
 	docker compose exec app sentinel rag db
+
+rag-search: ## RAG step 5: hybrid search, e.g. make rag-search Q="export controls" T=NVDA
+	docker compose exec app sentinel rag search "$(Q)" $(if $(T),--ticker $(T)) $(if $(FORM),--form $(FORM))
