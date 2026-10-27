@@ -12,6 +12,7 @@ sections), prints what it found and saves the result under ``.data/filings/``.
 ``sentinel rag store NVDA`` runs step 4: chunks and vectors into Postgres (``rag db`` lists them).
 ``sentinel rag search "question"`` runs step 5: vector and keyword search, fused with RRF.
 ``sentinel rag rerank "question"`` runs step 6: search for 20 candidates, then a model grades each.
+Quotes around the question are optional: ``sentinel rag search export controls`` works too.
 """
 
 from __future__ import annotations
@@ -427,7 +428,7 @@ def main(argv: list[str] | None = None) -> int:
     embed.add_argument("--form", choices=rag_load.FORMS, default="10-K")
     similar = rag_steps.add_parser("similar", help="rank the chunks against a question")
     similar.add_argument("ticker")
-    similar.add_argument("question")
+    similar.add_argument("question", nargs="+")
     similar.add_argument("--form", choices=rag_load.FORMS, default="10-K")
     similar.add_argument("--top", type=int, default=5)
     store = rag_steps.add_parser("store", help="step 4: save the embedded chunks in Postgres")
@@ -435,16 +436,20 @@ def main(argv: list[str] | None = None) -> int:
     store.add_argument("--form", choices=rag_load.FORMS, default="10-K")
     rag_steps.add_parser("db", help="what's stored in the chunks table")
     find = rag_steps.add_parser("search", help="step 5: vector + keyword search, fused (RRF)")
-    find.add_argument("question")
+    find.add_argument("question", nargs="+")
     find.add_argument("--ticker", help="only this company, e.g. NVDA")
     find.add_argument("--form", choices=rag_load.FORMS, help="only 10-K or only 10-Q")
     find.add_argument("--top", type=int, default=5)
     rerank = rag_steps.add_parser("rerank", help="step 6: search, then a model grades each result")
-    rerank.add_argument("question")
+    rerank.add_argument("question", nargs="+")
     rerank.add_argument("--ticker", help="only this company, e.g. NVDA")
     rerank.add_argument("--form", choices=rag_load.FORMS, help="only 10-K or only 10-Q")
     rerank.add_argument("--top", type=int, default=5)
     args = parser.parse_args(argv)
+    # A question can arrive as several words: typed without quotes, or split at the spaces by
+    # an IDE run configuration. Either way it's one question.
+    if args.command == "rag" and args.step in ("similar", "search", "rerank"):
+        args.question = " ".join(args.question)
 
     if args.command == "config":
         return _print_config()

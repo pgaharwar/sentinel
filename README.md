@@ -223,6 +223,8 @@ interpreter is set to `.venv/bin/python` (run `make setup` first).
 
 The `rag` configurations ask for the ticker and question each time you run them (PyCharm's
 `$Prompt:Label:default$` macro), so `T` and `Q` work just like `make rag-search T=... Q=...`.
+PyCharm passes a prompted question as separate words, so the `rag` commands accept a question
+with or without quotes (`sentinel rag search export controls` works in a terminal too).
 
 Good first breakpoints: `agent()` in `graphs/ask.py` (the prompt and messages the model sees),
 `_run()` in `tools.py` (every tool call and result), `extract_financials()` in `data/edgar.py`,

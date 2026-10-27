@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from sentinel import cli
 from sentinel.cli import main
 from sentinel.config import get_settings
 
@@ -32,3 +33,18 @@ def test_smoke_reports_a_missing_key(
     get_settings.cache_clear()
     assert main(["smoke"]) == 2
     assert "Missing API key(s): OPENAI_API_KEY" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("step", ["search", "rerank"])
+def test_a_question_can_be_several_words(step: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    # PyCharm's prompt macro splits the question at spaces; quotes in a shell are optional too.
+    seen: list[tuple[object, ...]] = []
+
+    async def record(*args: object) -> int:
+        seen.append(args)
+        return 0
+
+    monkeypatch.setattr(cli, f"_rag_{step}", record)
+    argv = ["rag", step, "How", "much", "H20", "revenue?", "--ticker", "NVDA"]
+    assert main(argv) == 0
+    assert seen == [("How much H20 revenue?", "NVDA", None, 5)]
