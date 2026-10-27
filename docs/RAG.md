@@ -13,7 +13,7 @@ it has a short outline of the plan.
 | 4 | Store | Built | `src/sentinel/rag/store.py`, `schema.sql` |
 | 5 | Search | Built | `src/sentinel/rag/search.py` |
 | 6 | Rerank | Built | `src/sentinel/rag/rerank.py` |
-| 7 | Generate | Next | a `search_filings` tool for the agent |
+| 7 | Generate | Built: `rag answer`; agent tool next | `src/sentinel/rag/retrieve.py`, `generate.py` |
 | 8 | Evaluate | Planned | a golden set of questions |
 
 ## What RAG is, and what it's for here
@@ -634,14 +634,77 @@ the reranker earning its cost; when the search ranks are already 1 to 5, search 
   one vector per chunk, cheaper than a cross-encoder, more storage.
 - **No reranker:** fine when search's top 5 are already right. Measure before paying for it.
 
-## Step 7: Generate (planned)
+## Step 7: Generate
 
-**Concept:** put the retrieved passages in the prompt with their sources, and instruct the model
-to answer only from them and cite each claim.
+### The concept
 
-**Plan:** a `search_filings` tool for the existing agent, returning passages with their citation
-(company, form, period, item, link). The agent decides when to search, alongside the number
-tools.
+This is the "augmented generation" in RAG: put the retrieved passages in the prompt and have
+the model answer **from them**. Three rules do most of the work:
+
+1. **Answer only from the passages.** What the model remembers about a company is stale, vague
+   on details and can't be checked; the passages are the filing itself.
+2. **Cite every statement.** Passages are numbered [1], [2], ... and every sentence names the
+   passage it came from, so a reader can check any claim against the filing.
+3. **Say when the passages don't answer it.** "The filing doesn't say" is a correct answer;
+   a confident guess isn't.
+
+Retrieval quality caps answer quality: the model can only be as right as the passages it gets.
+That's why steps 5 and 6 come first, and why step 8 measures retrieval and answers separately.
+
+### What we do
+
+Two small modules:
+
+- **`rag/retrieve.py`**, `retrieve()`: the whole query side in one call. Search for 20
+  candidates (step 5), rerank them, keep the best 5 (step 6). The "how many candidates" rule
+  lives here, so every caller gets the same pipeline.
+- **`rag/generate.py`**, `generate(question, passages, settings)`:
+  - `format_passages()` numbers the passages and labels each with its source, as the model
+    sees them: `[2] NVDA 10-K filed 2026-02-25, Item 7 (Management's Discussion...)`.
+  - One fast-tier call with `SYSTEM_PROMPT` (the three rules above, plus "keep figures exactly
+    as stated, with their period") and the passages followed by the question.
+  - `cited_numbers()` reads the citations back out of the answer (`[2]`, `[1][3]` and `[1, 3]`
+    all count), so you can see which passages were used, and catch a citation to a passage
+    that doesn't exist.
+  - With no passages, it returns a fixed "found nothing" message without calling the model.
+
+**Cost of one answer:** the embedding call, 20 reranker calls (about 10,000 tokens), and one
+answer call (5 passages, about 3,000 tokens in). The reranker is most of it.
+
+The question goes **last** in the prompt, after the passages: models attend best to the start
+and end of a long prompt, and the end is what they answer.
+
+### Run it
+
+```bash
+make rag-answer Q="How much revenue did NVIDIA make from H20?" T=NVDA
+```
+
+The output shows the answer, its token counts, and every passage with its reranker grade,
+whether the answer cited it, and the filing link:
+
+```text
+sources
+  [1] cited      grade 10  NVDA 10-K filed 2026-02-25, Item 7 (Management's Discussion and An...)
+  [2] not cited  grade  5  ...
+```
+
+Things to look for: does every sentence carry a citation; do the cited passages actually say
+what the sentence claims (open them with `make psql`); and does a question the filing can't
+answer ("What will NVIDIA's revenue be in 2030?") get "the passages don't say" rather than a
+guess.
+
+### Alternatives
+
+- **Agentic RAG:** give retrieval to the agent as a tool and let it decide when to search,
+  search again with a better query, or combine passages with its number tools. That's the next
+  PR (`search_filings`).
+- **Structured citations:** ask for JSON (each claim with its passage ids) instead of inline
+  [n] markers; easier to check by code, less natural to read.
+- **Quote, then answer:** the model first copies the exact sentences it relies on, then
+  answers from those quotes; fewer unsupported claims, longer replies.
+- **Bigger context instead of retrieval:** put the whole filing (100,000+ tokens) in the prompt.
+  Works for one document, costs far more per question, and doesn't scale to many filings.
 
 ## Step 8: Evaluate (planned)
 
@@ -665,4 +728,6 @@ each. Used to pick the chunk size, the embedding model and whether reranking hel
 | Reranker | A model that scores (question, passage) pairs to reorder search results |
 | Bi-encoder | Embeds question and passage separately, then compares vectors (fast; step 5) |
 | Cross-encoder | Reads question and passage together and scores the pair (slow, precise; step 6) |
+| Grounding | Making the answer depend only on the supplied passages, not the model's memory |
+| Citation | A marker like [2] linking a sentence to the passage (and filing) it came from |
 | Faithfulness | Whether every claim in an answer is supported by the retrieved passages |
