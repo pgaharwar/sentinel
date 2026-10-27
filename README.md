@@ -208,11 +208,16 @@ interpreter is set to `.venv/bin/python` (run `make setup` first).
 | --- | --- | --- |
 | API (debug) | `uvicorn sentinel.api.app:app --port 8000` | Debug real requests. First run `docker compose stop app` so port 8000 is free; Postgres and Langfuse keep running in Docker |
 | smoke | `sentinel smoke` | Step through one real question, no server needed |
-| rag load NVDA | `sentinel rag load NVDA --show 1A` | Step through RAG step 1 on a real filing |
+| rag load | `sentinel rag load <ticker> --show 1A` | Step through RAG step 1 on a real filing |
+| rag search | `sentinel rag search "<question>" --ticker <ticker>` | Step through RAG step 5: vector search, keyword search and fusion (needs Postgres running and the filing stored) |
 | agent tests / all tests | pytest | Watch the agent loop on the scripted fake model: free, instant, repeatable |
 
+The `rag` configurations ask for the ticker and question each time you run them (PyCharm's
+`$Prompt:Label:default$` macro), so `T` and `Q` work just like `make rag-search T=... Q=...`.
+
 Good first breakpoints: `agent()` in `graphs/ask.py` (the prompt and messages the model sees),
-`_run()` in `tools.py` (every tool call and result), `extract_financials()` in `data/edgar.py`.
+`_run()` in `tools.py` (every tool call and result), `extract_financials()` in `data/edgar.py`,
+`search()` in `rag/search.py` (the vector, keyword and fused lists side by side).
 `.env` is read from the project folder, and its `localhost` addresses already point at the
 Docker services. Run `docker compose start app` when you're done.
 
