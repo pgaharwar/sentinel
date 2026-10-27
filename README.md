@@ -173,6 +173,14 @@ question), but it can tell a passage that answers the question from one that onl
 make rag-rerank Q="How much revenue did NVIDIA make from H20?" T=NVDA   # grade and old rank
 ```
 
+**Step 7, generate:** retrieve the best 5 passages (search, then rerank), and have the model
+answer only from them, citing each statement as [1], [2]. The output lists every passage, whether
+the answer cited it, and the filing link.
+
+```bash
+make rag-answer Q="How much revenue did NVIDIA make from H20?" T=NVDA
+```
+
 ## API
 
 | Method | Path | Purpose |
@@ -220,7 +228,7 @@ changes or removes them. Editing a shared one changes its file in `.run/`: copy 
 | API (debug) | `uvicorn sentinel.api.app:app --port 8000` | Debug real requests. First run `docker compose stop app` so port 8000 is free; Postgres and Langfuse keep running in Docker |
 | smoke | `sentinel smoke` | Step through one real question, no server needed |
 | config | `sentinel config` | Check which models, efforts and keys the app will use |
-| **rag** folder: rag load, split, embed, similar, store, db, search, rerank | `sentinel rag <step> ...` | One per RAG step, grouped in the run menu (files in `.run/rag/`). Search and rerank need Postgres running and the filing stored; put a breakpoint in `search()` or `grade_passage()` to see each stage |
+| **rag** folder: rag load, split, embed, similar, store, db, search, rerank, answer | `sentinel rag <step> ...` | One per RAG step, grouped in the run menu (files in `.run/rag/`). Search and rerank need Postgres running and the filing stored; put a breakpoint in `search()`, `grade_passage()` or `generate()` to see each stage |
 | agent tests / all tests | pytest | Watch the agent loop on the scripted fake model: free, instant, repeatable |
 
 The `rag` configurations ask for the ticker and question each time you run them (PyCharm's

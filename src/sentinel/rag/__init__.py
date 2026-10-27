@@ -6,7 +6,8 @@
 4. store.py    save chunks and vectors in Postgres (pgvector); schema.sql is the data model
 5. search.py   vector + keyword search, fused with RRF
 6. rerank.py   a model reads each candidate with the question; keep the best
-7. generate    answer from the passages, with citations             (next)
+   retrieve.py search + rerank in one call: the query side of the pipeline
+7. generate.py answer only from the passages, citing each as [1], [2]
 
 Each step can be run on its own from the command line (`sentinel rag ...`) and writes output
 you can open, so you can see what every stage does to the data.

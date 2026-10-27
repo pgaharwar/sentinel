@@ -12,6 +12,7 @@ sections), prints what it found and saves the result under ``.data/filings/``.
 ``sentinel rag store NVDA`` runs step 4: chunks and vectors into Postgres (``rag db`` lists them).
 ``sentinel rag search "question"`` runs step 5: vector and keyword search, fused with RRF.
 ``sentinel rag rerank "question"`` runs step 6: search for 20 candidates, then a model grades each.
+``sentinel rag answer "question"`` runs step 7: retrieve the best passages and answer from them.
 Quotes around the question are optional: ``sentinel rag search export controls`` works too.
 """
 
@@ -43,8 +44,10 @@ from sentinel.observability import (
     tracing_configured,
 )
 from sentinel.rag import embed as rag_embed
+from sentinel.rag import generate as rag_generate
 from sentinel.rag import load as rag_load
 from sentinel.rag import rerank as rag_rerank
+from sentinel.rag import retrieve as rag_retrieve
 from sentinel.rag import search as rag_search
 from sentinel.rag import split as rag_split
 from sentinel.rag import store as rag_store
@@ -377,6 +380,43 @@ async def _rag_rerank(question: str, ticker: str | None, form: str | None, top: 
     return 0
 
 
+async def _rag_answer(question: str, ticker: str | None, form: str | None, top: int) -> int:
+    settings = get_settings()
+    try:
+        conn = await rag_store.connect(settings.database_url)
+    except psycopg.OperationalError:
+        where = _where(settings.database_url)
+        print(f"Can't reach Postgres at {where}: is the stack up (`make up`)?", file=sys.stderr)
+        return 1
+    async with conn:
+        await rag_store.create_schema(conn)
+        passages = await rag_retrieve.retrieve(conn, question, settings, ticker, form, top)
+
+    started = time.perf_counter()
+    answer = await rag_generate.generate(question, passages, settings)
+    seconds = time.perf_counter() - started
+
+    print(f'question: "{question}"')
+    print(f"passages: {len(passages)} (search {rag_rerank.CANDIDATES}, rerank, keep {top})")
+    print(
+        f"answer:   {settings.fast_model}, {answer.input_tokens:,} tokens in, "
+        f"{answer.output_tokens:,} out, {seconds:.1f} s\n"
+    )
+    print(answer.text.strip() + "\n")
+    if not answer.sources:
+        return 0
+
+    print("sources")
+    for n, hit in enumerate(answer.sources, start=1):
+        used = "cited" if n in answer.cited else "not cited"
+        print(f"  [{n}] {used:9}  grade {hit.score:2.0f}  {rag_generate.source_label(hit)}")
+        print(f"       {hit.url}")
+    unknown = [n for n in answer.cited if n > len(answer.sources)]
+    if unknown:
+        print(f"\nwarning: the answer cites {unknown}, but there are only {len(answer.sources)}")
+    return 0
+
+
 def _print_ranking(title: str, hits: list[rag_search.Hit]) -> None:
     print(title)
     if not hits:
@@ -445,10 +485,15 @@ def main(argv: list[str] | None = None) -> int:
     rerank.add_argument("--ticker", help="only this company, e.g. NVDA")
     rerank.add_argument("--form", choices=rag_load.FORMS, help="only 10-K or only 10-Q")
     rerank.add_argument("--top", type=int, default=5)
+    answer = rag_steps.add_parser("answer", help="step 7: retrieve passages and answer from them")
+    answer.add_argument("question", nargs="+")
+    answer.add_argument("--ticker", help="only this company, e.g. NVDA")
+    answer.add_argument("--form", choices=rag_load.FORMS, help="only 10-K or only 10-Q")
+    answer.add_argument("--top", type=int, default=5, help="passages to answer from")
     args = parser.parse_args(argv)
     # A question can arrive as several words: typed without quotes, or split at the spaces by
     # an IDE run configuration. Either way it's one question.
-    if args.command == "rag" and args.step in ("similar", "search", "rerank"):
+    if args.command == "rag" and args.step in ("similar", "search", "rerank", "answer"):
         args.question = " ".join(args.question)
 
     if args.command == "config":
@@ -469,6 +514,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_rag_search(args.question, args.ticker, args.form, args.top))
     if args.command == "rag" and args.step == "rerank":
         return asyncio.run(_rag_rerank(args.question, args.ticker, args.form, args.top))
+    if args.command == "rag" and args.step == "answer":
+        return asyncio.run(_rag_answer(args.question, args.ticker, args.form, args.top))
     return asyncio.run(_smoke(Tier(args.tier), args.effort, args.question))
 
 
