@@ -93,7 +93,7 @@ companies followed closely, whose filings Phase 3 indexes.
 | --- | --- | --- |
 | 1 | Foundation: config, model tiers with reasoning effort, minimal graph, API with streaming, Langfuse, Docker Compose, CI | Done |
 | 2 | First agent: tool-calling loop with Finnhub and EDGAR company-facts tools | Done |
-| 3 | RAG over filings: ingestion, hybrid search, reranking, citations, agentic RAG subgraph | In progress (steps 1-7: load, split, embed, store, search, rerank, generate; agent tool next) |
+| 3 | RAG over filings: ingestion, hybrid search, reranking, citations, agentic RAG subgraph | In progress (steps 1-7 built, with the `search_filings` agent tool; evaluate next) |
 | 4 | Memory and context: Postgres checkpointer, long-term store, history trimming | Planned |
 | 5 | Supervisor and subagents (`Command`, `Send`) | Planned |
 | 6 | Compliance, guardrails, PII masking, authentication, human approval | Planned |
@@ -129,3 +129,4 @@ companies followed closely, whose filings Phase 3 indexes.
 | 2026-10-26 | Hybrid search: 20 vector + 20 keyword candidates, merged with RRF (k=60); keyword words ORed; `hnsw.ef_search` 100 | RRF needs no tuning and ignores incomparable score scales; AND-ed keywords fail on natural questions; a wider HNSW search keeps filtered results complete |
 | 2026-10-26 | Rerank with the fast-tier chat model as a judge: one call per candidate (20, in parallel), a 0-10 grade, stable sort | No new dependency or key, the prompt is readable, and it goes through `get_chat_model` like every LLM call; a cross-encoder (Cohere, bge-reranker) is the faster, cheaper drop-in if evaluation says reranking pays off |
 | 2026-10-27 | Generate from the top 5 reranked passages, numbered [n] with their source; rules: only these passages, cite every statement, say when they don't answer; citations parsed back out | Inline [n] citations are readable and checkable by code; parsing them shows unused passages and invented citation numbers; no passages means no model call |
+| 2026-10-27 | Agentic RAG as one tool, `search_filings`, returning passages (source, link, relevance, text), not an answer; the agent generates under a cite-the-source rule | The agent decides when and what to search and can combine text with exact figures; one tool is the smallest step, and a retrieve-grade-rewrite subgraph can come later if evaluation shows single searches miss |

@@ -3,6 +3,11 @@
 Each tool returns compact JSON text. A failure comes back as an "Error: ..." string instead of
 an exception, so the model can tell the user what is missing (or try another tool) and the run
 doesn't crash. Unexpected errors are logged with a traceback.
+
+The first four return exact figures from data APIs. `search_filings` is different: it returns
+*text*, the passages of stored filings that best answer a question (RAG steps 5 and 6), and the
+agent writes the answer from them. Giving retrieval to the agent as a tool is "agentic RAG": the
+model decides when to search, what to search for, and whether to search again.
 """
 
 from __future__ import annotations
@@ -12,12 +17,16 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any, Literal
 
+import psycopg
 from langchain_core.tools import BaseTool, tool
 
 from sentinel.config import get_settings
 from sentinel.data import edgar, finnhub
 from sentinel.data.companies import Company, normalize_ticker
 from sentinel.data.http import DataSourceError
+from sentinel.rag import store
+from sentinel.rag.generate import source_label
+from sentinel.rag.retrieve import retrieve
 
 log = logging.getLogger("sentinel.tools")
 
@@ -102,4 +111,46 @@ async def list_sec_filings(
     return await _run("list_sec_filings", fetch)
 
 
-TOOLS: list[BaseTool] = [get_stock_quote, get_company_profile, get_financials, list_sec_filings]
+@tool(parse_docstring=True)
+async def search_filings(
+    question: str, ticker: str | None = None, form: Literal["10-K", "10-Q"] | None = None
+) -> str:
+    """Search the text of indexed SEC filings (10-K, 10-Q) for the passages that best answer a
+    question: risks, strategy, products, customers, competition, legal matters, and
+    management's explanations of results. Returns up to 5 passages, each with its source
+    (company, form, filing date, item) and link. Use get_financials for reported figures.
+
+    Args:
+        question: What to find, as a full question, for example "How much revenue came from
+            H20 under the export licenses?".
+        ticker: Only this company's filings, for example "NVDA". Omit to search all of them.
+        form: Only "10-K" (annual) or "10-Q" (quarterly) filings.
+    """
+
+    async def fetch() -> Any:
+        settings = get_settings()
+        symbol = normalize_ticker(ticker) if ticker else None
+        try:
+            # One short-lived connection per search; a pool can come with more traffic.
+            async with await store.connect(settings.database_url) as conn:
+                passages = await retrieve(conn, question, settings, symbol, form)
+        except psycopg.OperationalError as exc:
+            raise DataSourceError("the filings database is unreachable") from exc
+        if not passages:
+            where = f"{symbol}'s " if symbol else ""
+            raise DataSourceError(f"no passages found: {where}filings may not be indexed yet")
+        return [
+            {"source": source_label(p), "url": p.url, "relevance": p.score, "text": p.text}
+            for p in passages
+        ]
+
+    return await _run("search_filings", fetch)
+
+
+TOOLS: list[BaseTool] = [
+    get_stock_quote,
+    get_company_profile,
+    get_financials,
+    list_sec_filings,
+    search_filings,
+]
