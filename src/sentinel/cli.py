@@ -11,6 +11,7 @@ sections), prints what it found and saves the result under ``.data/filings/``.
 ``sentinel rag similar NVDA "question"`` ranks the chunks against a question with them.
 ``sentinel rag store NVDA`` runs step 4: chunks and vectors into Postgres (``rag db`` lists them).
 ``sentinel rag search "question"`` runs step 5: vector and keyword search, fused with RRF.
+``sentinel rag rerank "question"`` runs step 6: search for 20 candidates, then a model grades each.
 """
 
 from __future__ import annotations
@@ -42,6 +43,7 @@ from sentinel.observability import (
 )
 from sentinel.rag import embed as rag_embed
 from sentinel.rag import load as rag_load
+from sentinel.rag import rerank as rag_rerank
 from sentinel.rag import search as rag_search
 from sentinel.rag import split as rag_split
 from sentinel.rag import store as rag_store
@@ -337,6 +339,43 @@ async def _rag_search(question: str, ticker: str | None, form: str | None, top: 
     return 0
 
 
+async def _rag_rerank(question: str, ticker: str | None, form: str | None, top: int) -> int:
+    settings = get_settings()
+    try:
+        conn = await rag_store.connect(settings.database_url)
+    except psycopg.OperationalError:
+        where = _where(settings.database_url)
+        print(f"Can't reach Postgres at {where}: is the stack up (`make up`)?", file=sys.stderr)
+        return 1
+    async with conn:
+        await rag_store.create_schema(conn)
+        found = await rag_search.search(
+            conn, question, settings, ticker, form, top=rag_rerank.CANDIDATES
+        )
+    candidates = found.fused
+    if not candidates:
+        print("Search found nothing to rerank: store a filing first (`sentinel rag store`).")
+        return 0
+
+    started = time.perf_counter()
+    reranked = await rag_rerank.rerank(question, candidates, settings, top)
+    seconds = time.perf_counter() - started
+
+    fused_rank = {hit.id: rank for rank, hit in enumerate(candidates, start=1)}
+    print(f'question: "{question}"')
+    print(f"search:   {len(candidates)} candidates (vector + keyword, RRF)")
+    print(f"reranker: {settings.fast_model}, one call per candidate, {seconds:.1f} s\n")
+    print("reranked: the result to use")
+    print(f"{'rank':>4}  {'grade':>5}  {'search':>6}  chunk")
+    for rank, hit in enumerate(reranked, start=1):
+        print(
+            f"{rank:4}  {hit.score:5.0f}  {'#' + str(fused_rank[hit.id]):>6}  {hit.id}  "
+            f"({hit.title[:30]})"
+        )
+        print(f"{'':21}{' '.join(hit.text.split())[:100]}...")
+    return 0
+
+
 def _print_ranking(title: str, hits: list[rag_search.Hit]) -> None:
     print(title)
     if not hits:
@@ -400,6 +439,11 @@ def main(argv: list[str] | None = None) -> int:
     find.add_argument("--ticker", help="only this company, e.g. NVDA")
     find.add_argument("--form", choices=rag_load.FORMS, help="only 10-K or only 10-Q")
     find.add_argument("--top", type=int, default=5)
+    rerank = rag_steps.add_parser("rerank", help="step 6: search, then a model grades each result")
+    rerank.add_argument("question")
+    rerank.add_argument("--ticker", help="only this company, e.g. NVDA")
+    rerank.add_argument("--form", choices=rag_load.FORMS, help="only 10-K or only 10-Q")
+    rerank.add_argument("--top", type=int, default=5)
     args = parser.parse_args(argv)
 
     if args.command == "config":
@@ -418,6 +462,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_rag_db())
     if args.command == "rag" and args.step == "search":
         return asyncio.run(_rag_search(args.question, args.ticker, args.form, args.top))
+    if args.command == "rag" and args.step == "rerank":
+        return asyncio.run(_rag_rerank(args.question, args.ticker, args.form, args.top))
     return asyncio.run(_smoke(Tier(args.tier), args.effort, args.question))
 
 

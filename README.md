@@ -165,6 +165,14 @@ with Reciprocal Rank Fusion, with optional ticker and form filters.
 make rag-search Q="export controls" T=NVDA   # vector, keyword and fused rankings
 ```
 
+**Step 6, rerank:** search for the 20 best candidates, then the fast model reads each one with
+the question and grades it 0 to 10; the best 5 are kept. Slower and costs tokens (20 calls per
+question), but it can tell a passage that answers the question from one that only mentions it.
+
+```bash
+make rag-rerank Q="How much revenue did NVIDIA make from H20?" T=NVDA   # grade and old rank
+```
+
 ## API
 
 | Method | Path | Purpose |
@@ -210,6 +218,7 @@ interpreter is set to `.venv/bin/python` (run `make setup` first).
 | smoke | `sentinel smoke` | Step through one real question, no server needed |
 | rag load | `sentinel rag load <ticker> --show 1A` | Step through RAG step 1 on a real filing |
 | rag search | `sentinel rag search "<question>" --ticker <ticker>` | Step through RAG step 5: vector search, keyword search and fusion (needs Postgres running and the filing stored) |
+| rag rerank | `sentinel rag rerank "<question>" --ticker <ticker>` | Step through RAG step 6: put a breakpoint in `grade_passage()` to see each prompt and reply |
 | agent tests / all tests | pytest | Watch the agent loop on the scripted fake model: free, instant, repeatable |
 
 The `rag` configurations ask for the ticker and question each time you run them (PyCharm's
