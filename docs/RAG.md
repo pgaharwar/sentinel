@@ -13,8 +13,8 @@ it has a short outline of the plan.
 | 4 | Store | Built | `src/sentinel/rag/store.py`, `schema.sql` |
 | 5 | Search | Built | `src/sentinel/rag/search.py` |
 | 6 | Rerank | Built | `src/sentinel/rag/rerank.py` |
-| 7 | Generate | Built: `rag answer`; agent tool next | `src/sentinel/rag/retrieve.py`, `generate.py` |
-| 8 | Evaluate | Planned | a golden set of questions |
+| 7 | Generate | Built | `src/sentinel/rag/retrieve.py`, `generate.py`; `search_filings` in `tools.py` |
+| 8 | Evaluate | Next | a golden set of questions |
 
 ## What RAG is, and what it's for here
 
@@ -694,11 +694,48 @@ what the sentence claims (open them with `make psql`); and does a question the f
 answer ("What will NVIDIA's revenue be in 2030?") get "the passages don't say" rather than a
 guess.
 
+### Agentic RAG: retrieval as a tool
+
+`rag answer` is a fixed pipeline: every question is retrieved once, then answered. The research
+agent works differently. It gets retrieval as one more tool, **`search_filings`** (in
+`tools.py`), next to its number tools, and decides for itself:
+
+- **whether** to search at all ("What's NVIDIA's stock price?" needs no filing text),
+- **what** to search for (it writes the query, and can narrow it with `ticker` and `form`),
+- **whether to search again**, with a better query, if the first passages don't answer it,
+- and how to **combine** passages with exact figures from `get_financials`.
+
+```text
+question -> agent --search_filings(question, ticker, form)--> retrieve() -> 5 passages (JSON)
+                 <------------------------------------------------------------------'
+         -> agent writes the answer from them, citing source and link
+```
+
+The tool returns the passages, not an answer: the agent does the generating, under its system
+prompt's rule to answer from the passages and cite each one's source (form, filing date, item)
+and link. Like the other tools, failures come back as text for the model to read: "the filings
+database is unreachable", or "no passages found: TSLA's filings may not be indexed yet", so
+the agent says the text isn't available instead of answering from memory.
+
+**Cost:** each `search_filings` call runs the reranker (20 model calls), and the agent may call
+it more than once per question. The tool-round cap (`SENTINEL_MAX_TOOL_ROUNDS`) bounds that.
+
+**Try it** (the stack running, NVDA's 10-K stored):
+
+```bash
+curl -s localhost:8000/v1/ask -H 'content-type: application/json' \
+  -d '{"question": "What does NVIDIA say about H20 export licenses, and how much was its revenue last year?"}' \
+  | python3 -m json.tool
+```
+
+`tools_used` in the response should list `search_filings` (the H20 text) and `get_financials`
+(the revenue figure). In Langfuse, the trace should show the `search_filings` call with the
+passages it returned, and the reranker's model calls nested under it.
+
 ### Alternatives
 
-- **Agentic RAG:** give retrieval to the agent as a tool and let it decide when to search,
-  search again with a better query, or combine passages with its number tools. That's the next
-  PR (`search_filings`).
+- **A RAG subgraph:** instead of a single tool, a small LangGraph graph (retrieve, grade, rewrite
+  the query, retry) that the agent calls; more control over the loop, more moving parts.
 - **Structured citations:** ask for JSON (each claim with its passage ids) instead of inline
   [n] markers; easier to check by code, less natural to read.
 - **Quote, then answer:** the model first copies the exact sentences it relies on, then

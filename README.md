@@ -94,7 +94,8 @@ START -> agent --(tool calls?)--> tools -> agent -> ... -> END
 ```
 
 The model decides which tools to call (several at once when it needs several facts), reads the
-results, and answers with the period and source of every figure. Tools:
+results, and answers with the period and source of every figure. For what a filing *says*
+(risks, strategy, H20 licences) it searches the stored filing text and cites the passages. Tools:
 
 | Tool | Data | Source |
 | --- | --- | --- |
@@ -102,6 +103,7 @@ results, and answers with the period and source of every figure. Tools:
 | `get_company_profile` | Exchange, industry, market cap, shares | Finnhub (cached 24 h) |
 | `get_financials` | Revenue, gross profit, operating and net income, EPS, R&D, operating cash flow, capex; annual or quarterly | SEC XBRL company facts (cached 6 h) |
 | `list_sec_filings` | Recent 10-K / 10-Q / 8-K with links | SEC submissions (cached 30 min) |
+| `search_filings` | The 5 passages of stored 10-K / 10-Q text that best answer a question, each with its source and link | The RAG pipeline below (Postgres: search, then rerank) |
 
 Tickers are cleaned up (`nvda`, `$NVDA`, `brk-b`) and SEC tools find the company's CIK in the
 SEC's ticker file (cached for a day). A tool that fails (source down, missing key, unknown
