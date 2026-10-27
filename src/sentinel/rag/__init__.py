@@ -5,7 +5,8 @@
 3. embed.py    turn chunks into vectors; cosine similarity by hand
 4. store.py    save chunks and vectors in Postgres (pgvector); schema.sql is the data model
 5. search.py   vector + keyword search, fused with RRF
-6. rerank.py   reorder the best candidates                      (next)
+6. rerank.py   a model reads each candidate with the question; keep the best
+7. generate    answer from the passages, with citations             (next)
 
 Each step can be run on its own from the command line (`sentinel rag ...`) and writes output
 you can open, so you can see what every stage does to the data.

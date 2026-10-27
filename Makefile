@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup env up down logs ps check lint fmt typecheck test smoke config rag-load rag-split rag-embed rag-similar rag-store rag-db rag-search psql
+.PHONY: help setup env up down logs ps check lint fmt typecheck test smoke config rag-load rag-split rag-embed rag-similar rag-store rag-db rag-search rag-rerank psql
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -69,3 +69,6 @@ rag-db: ## What's stored in the chunks table
 
 rag-search: ## RAG step 5: hybrid search, e.g. make rag-search Q="export controls" T=NVDA
 	docker compose exec app sentinel rag search "$(Q)" $(if $(T),--ticker $(T)) $(if $(FORM),--form $(FORM))
+
+rag-rerank: ## RAG step 6: search, then rerank with the model, e.g. make rag-rerank Q="H20 revenue" T=NVDA
+	docker compose exec app sentinel rag rerank "$(Q)" $(if $(T),--ticker $(T)) $(if $(FORM),--form $(FORM))

@@ -12,8 +12,8 @@ it has a short outline of the plan.
 | 3 | Embed | Built | `src/sentinel/rag/embed.py` |
 | 4 | Store | Built | `src/sentinel/rag/store.py`, `schema.sql` |
 | 5 | Search | Built | `src/sentinel/rag/search.py` |
-| 6 | Rerank | Next | `rag/rerank.py` |
-| 7 | Generate | Planned | a `search_filings` tool for the agent |
+| 6 | Rerank | Built | `src/sentinel/rag/rerank.py` |
+| 7 | Generate | Next | a `search_filings` tool for the agent |
 | 8 | Evaluate | Planned | a golden set of questions |
 
 ## What RAG is, and what it's for here
@@ -567,13 +567,72 @@ where fusion earns its keep.
   queries ("multi-query"), before searching.
 - **Vector search only:** simpler, and fine for many corpora; it misses exact terms.
 
-## Step 6: Rerank (planned)
+## Step 6: Rerank
 
-**Concept:** search is tuned for speed and recall; a **reranker** looks at each (question,
-passage) pair together and reorders the top 20 to 50 by real relevance. Cross-encoder models do
-this well; an LLM can too, at higher cost.
+### The concept
 
-**Plan:** rerank the fused top results and keep the best few; show the order before and after.
+Search never actually *reads* a passage. Vector search compares two vectors that were made
+separately, one for the question and one for the chunk (a **bi-encoder**), and keyword search
+counts shared words. That's why both are fast enough to scan every chunk, and also why they
+can't tell "answers the question" from "is about the same topic". Step 5 showed it: for "H20",
+the chunk that says "we generated approximately $60 million in H20 revenue" came 4th, behind
+chunks that only mention H20.
+
+A **reranker** looks at the question and one passage *together* and judges how well the passage
+answers it. It's much slower per passage, so it only runs on search's best candidates:
+
+```text
+all chunks --(search: fast, rough, high recall)--> 20 candidates --(rerank: slow, careful)--> best 5
+```
+
+This **retrieve, then rerank** split is the standard shape of a search system: a cheap stage
+that doesn't miss things, then an expensive stage that puts them in the right order.
+
+### What we do
+
+`rerank(question, hits, settings, top=5)` in `src/sentinel/rag/rerank.py`:
+
+1. Search (step 5) returns its 20 best fused candidates (`CANDIDATES`).
+2. For each one, `grade_passage()` sends the fast-tier model a prompt with the question and
+   that passage, asking for one whole number: **10** = answers it directly, **5** = on the
+   topic but doesn't answer it, **0** = unrelated. All 20 calls run at once (`asyncio.gather`).
+3. `parse_grade()` takes the first number in the reply (capped at 10). A reply with no number
+   grades 0, so one confused answer pushes that passage down instead of failing the search.
+4. The hits are sorted by grade, best first, and the top 5 kept. Python's sort is stable, so
+   passages with the same grade keep their search order, a sensible tie-breaker (whole-number
+   grades tie often).
+
+The grade replaces the score on each `Hit`, so step 7 receives the same objects as before, just
+fewer and better ordered.
+
+**Cost.** Reading means tokens: about 20 passages x 500 tokens = 10,000 input tokens and 20
+calls per question, on the fast tier. The command prints how long it took. This is the trade
+reranking always makes: better order for more time and money, which step 8 (evaluate) will
+tell us is worth it or not.
+
+### Run it
+
+```bash
+make rag-rerank Q="How much revenue did NVIDIA make from H20 under the licenses?" T=NVDA
+make rag-rerank Q="export controls" T=NVDA
+```
+
+The output has one row per kept passage: its **grade**, where **search** had ranked it (`#4`
+means 4th of the 20 fused candidates), and the chunk. Big jumps (a `#12` that's now first) are
+the reranker earning its cost; when the search ranks are already 1 to 5, search did fine alone.
+
+### Alternatives
+
+- **Cross-encoder** (the usual reranker): a small model trained for exactly this, taking the
+  question and passage together and returning a score. Hosted: Cohere Rerank, Voyage rerank.
+  Open, run locally: bge-reranker, ms-marco-MiniLM (via sentence-transformers). Faster and
+  cheaper per passage than a chat model, but another API key or a local model download. Same
+  idea as ours, behind one function call.
+- **Listwise LLM reranking:** one call that sees all 20 passages and returns them in order.
+  Fewer calls, but a long prompt, and models favour passages near the start of it.
+- **ColBERT** ("late interaction"): stores a vector per token, not per chunk; more precise than
+  one vector per chunk, cheaper than a cross-encoder, more storage.
+- **No reranker:** fine when search's top 5 are already right. Measure before paying for it.
 
 ## Step 7: Generate (planned)
 
@@ -604,4 +663,6 @@ each. Used to pick the chunk size, the embedding model and whether reranking hel
 | Hybrid search | Vector search and keyword search together |
 | RRF | Reciprocal Rank Fusion: merges ranked lists by summing `1 / (k + rank)` |
 | Reranker | A model that scores (question, passage) pairs to reorder search results |
+| Bi-encoder | Embeds question and passage separately, then compares vectors (fast; step 5) |
+| Cross-encoder | Reads question and passage together and scores the pair (slow, precise; step 6) |
 | Faithfulness | Whether every claim in an answer is supported by the retrieved passages |

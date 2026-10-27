@@ -49,6 +49,7 @@ Every change should make the concepts easier to follow, not harder.
 | RAG step 3: embed the chunks; rank them against a question | `make rag-embed T=NVDA`, `make rag-similar T=NVDA Q="..."` |
 | RAG step 4: store them in Postgres; list what's stored | `make rag-store T=NVDA`, `make rag-db` |
 | RAG step 5: hybrid search (vector + keyword, RRF) | `make rag-search Q="..." T=NVDA` |
+| RAG step 6: rerank the search results with the model | `make rag-rerank Q="..." T=NVDA` |
 | SQL prompt in the app database | `make psql` |
 
 ## Code style: simple and readable
@@ -105,7 +106,7 @@ src/sentinel/
   db.py              Postgres access
   data/              data sources: http.py (retries, cache), edgar.py, finnhub.py, companies.py
   tools.py           agent tools (return JSON or "Error: ..." text, never raise)
-  rag/               RAG pipeline, one module per step (load, split, embed, store, search)
+  rag/               RAG pipeline, one module per step (load, split, embed, store, search, rerank)
   graphs/            LangGraph graphs (state.py holds state + RunContext; ask.py is the agent)
   api/               FastAPI app, routes, schemas
   cli.py             `sentinel config`, `sentinel smoke`, `sentinel rag ...`
