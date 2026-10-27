@@ -211,14 +211,16 @@ Without Docker you can run the API directly: `uv run uvicorn sentinel.api.app:ap
 
 The repo ships shared run configurations in `.run/`; they appear in PyCharm's run menu once the
 interpreter is set to `.venv/bin/python` (run `make setup` first).
+Your own configurations live in `.idea/workspace.xml`, which isn't in git, so pulling never
+changes or removes them. Editing a shared one changes its file in `.run/`: copy it first
+(Edit Configurations, then Copy Configuration) and edit the copy, so `git pull` stays clean.
 
 | Configuration | Runs | Use it to |
 | --- | --- | --- |
 | API (debug) | `uvicorn sentinel.api.app:app --port 8000` | Debug real requests. First run `docker compose stop app` so port 8000 is free; Postgres and Langfuse keep running in Docker |
 | smoke | `sentinel smoke` | Step through one real question, no server needed |
-| rag load | `sentinel rag load <ticker> --show 1A` | Step through RAG step 1 on a real filing |
-| rag search | `sentinel rag search "<question>" --ticker <ticker>` | Step through RAG step 5: vector search, keyword search and fusion (needs Postgres running and the filing stored) |
-| rag rerank | `sentinel rag rerank "<question>" --ticker <ticker>` | Step through RAG step 6: put a breakpoint in `grade_passage()` to see each prompt and reply |
+| config | `sentinel config` | Check which models, efforts and keys the app will use |
+| **rag** folder: rag load, split, embed, similar, store, db, search, rerank | `sentinel rag <step> ...` | One per RAG step, grouped in the run menu (files in `.run/rag/`). Search and rerank need Postgres running and the filing stored; put a breakpoint in `search()` or `grade_passage()` to see each stage |
 | agent tests / all tests | pytest | Watch the agent loop on the scripted fake model: free, instant, repeatable |
 
 The `rag` configurations ask for the ticker and question each time you run them (PyCharm's
