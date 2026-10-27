@@ -1,5 +1,5 @@
 <component name="ProjectRunConfigurationManager">
-  <configuration default="false" name="rag rerank" type="PythonConfigurationType" factoryName="Python">
+  <configuration default="false" name="config" type="PythonConfigurationType" factoryName="Python">
     <module name="sentinel" />
     <option name="ENV_FILES" value="" />
     <option name="INTERPRETER_OPTIONS" value="" />
@@ -13,7 +13,7 @@
     <option name="ADD_CONTENT_ROOTS" value="true" />
     <option name="ADD_SOURCE_ROOTS" value="true" />
     <option name="SCRIPT_NAME" value="sentinel.cli" />
-    <option name="PARAMETERS" value="rag rerank $Prompt:Question:How much revenue did NVIDIA make from H20?$ --ticker $Prompt:Ticker:NVDA$" />
+    <option name="PARAMETERS" value="config" />
     <option name="SHOW_COMMAND_LINE" value="false" />
     <option name="EMULATE_TERMINAL" value="false" />
     <option name="MODULE_MODE" value="true" />
