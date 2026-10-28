@@ -192,11 +192,14 @@ make rag-answer Q="How much revenue did NVIDIA make from H20?" T=NVDA
 | POST | `/v1/ask` | Answer a question: `{question, session_id?, tier?, reasoning_effort?}` |
 | POST | `/v1/ask/stream` | Same, streamed as Server-Sent Events (see below) |
 
+`usage` counts the tokens of **every** model call in the run: each agent step and the calls
+tools make (the reranker inside `search_filings`), so it should match the trace in Langfuse.
+
 Callers can pass `x-user-id` (until authentication lands in Phase 6) and `x-request-id`.
 
 **Streaming details.** `/v1/ask/stream` sends `event: token` (`{"text": ...}`) for the answer,
 `event: tool` (`{"name": ..., "ok": true}`) each time a tool finishes, then `event: done` (model,
-tier, effort, tools used, latency, trace id) or `event: error`. While the model is
+tier, effort, tools used, token usage, latency, trace id) or `event: error`. While the model is
 thinking and has nothing to send, the server sends a `: ping` comment every 15 seconds so proxies
 don't drop the connection; SSE clients ignore it. Bad requests (disabled overrides, an effort the
 model doesn't support) fail with a normal `403`/`400` *before* the stream starts. If the client

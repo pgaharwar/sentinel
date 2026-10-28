@@ -17,6 +17,7 @@ import os
 from datetime import UTC, datetime
 from typing import Any
 
+from langchain_core.callbacks import UsageMetadataCallbackHandler
 from langchain_core.runnables import RunnableConfig
 
 from sentinel.config import Settings
@@ -87,8 +88,13 @@ def run_config(
     request_id: str | None = None,
     tags: list[str] | None = None,
     handler: Any | None = None,
+    usage: UsageMetadataCallbackHandler | None = None,
 ) -> RunnableConfig:
-    """The RunnableConfig every graph run uses: recursion cap, callbacks and trace metadata."""
+    """The RunnableConfig every graph run uses: recursion cap, callbacks and trace metadata.
+
+    `handler` sends the trace to Langfuse; `usage` counts the tokens of every model call in the
+    run. Callbacks reach model calls made *inside* tools too (the reranker in search_filings),
+    because LangChain passes the run's config down to everything the run calls."""
     all_tags = ["sentinel", settings.env, *(tags or [])]
     metadata: dict[str, Any] = {
         "langfuse_user_id": user_id,
@@ -103,9 +109,20 @@ def run_config(
         "tags": all_tags,
         "metadata": metadata,
     }
-    if handler is not None:
-        config["callbacks"] = [handler]
+    callbacks = [c for c in (handler, usage) if c is not None]
+    if callbacks:
+        config["callbacks"] = callbacks
     return config
+
+
+def total_usage(usage: UsageMetadataCallbackHandler) -> dict[str, int]:
+    """Tokens of every model call the counter saw, summed over all models."""
+    total = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+    for per_model in usage.usage_metadata.values():
+        total["input_tokens"] += per_model["input_tokens"]
+        total["output_tokens"] += per_model["output_tokens"]
+        total["total_tokens"] += per_model["total_tokens"]
+    return total
 
 
 def trace_id_of(handler: Any | None) -> str | None:

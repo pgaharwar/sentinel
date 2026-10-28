@@ -88,6 +88,7 @@ class EchoChatModel(BaseChatModel):
         n_out = len(text.split())
         message = AIMessage(
             content=text,
+            response_metadata={"model_name": self.label},  # usage counters key on it
             usage_metadata={
                 "input_tokens": n_in,
                 "output_tokens": n_out,

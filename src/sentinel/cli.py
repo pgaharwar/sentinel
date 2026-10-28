@@ -28,6 +28,7 @@ from typing import Any, get_args
 
 import psycopg
 from dotenv import load_dotenv
+from langchain_core.callbacks import UsageMetadataCallbackHandler
 from langchain_core.messages import HumanMessage
 
 from sentinel.config import ReasoningEffort, Tier, get_settings
@@ -39,6 +40,7 @@ from sentinel.observability import (
     flush_traces,
     new_trace_handler,
     run_config,
+    total_usage,
     trace_id_of,
     trace_url,
     tracing_configured,
@@ -81,8 +83,14 @@ async def _smoke(tier: Tier, effort: ReasoningEffort | None, question: str) -> i
         return 2
 
     handler = new_trace_handler(s)
+    usage = UsageMetadataCallbackHandler()  # every model call in the run, tools included
     config = run_config(
-        s, run_name="smoke", user_id="cli", tags=["smoke", tier.value], handler=handler
+        s,
+        run_name="smoke",
+        user_id="cli",
+        tags=["smoke", tier.value],
+        handler=handler,
+        usage=usage,
     )
     started = time.perf_counter()
     try:
@@ -97,11 +105,11 @@ async def _smoke(tier: Tier, effort: ReasoningEffort | None, question: str) -> i
         return 1
     elapsed = time.perf_counter() - started
     reply = result["messages"][-1]
-    usage = getattr(reply, "usage_metadata", None) or {}
+    tokens = total_usage(usage)
 
     print(f"model:     {spec.model} (reasoning effort: {spec.reasoning_effort})")
     print(f"latency:   {elapsed:.1f}s")
-    print(f"tokens:    in={usage.get('input_tokens')} out={usage.get('output_tokens')}")
+    print(f"tokens:    in={tokens['input_tokens']} out={tokens['output_tokens']} (all calls)")
     print(f"tools:     {', '.join(tools_used(result['messages'])) or '(none)'}")
     print(f"answer:    {reply.text}")
     flush_traces(s)

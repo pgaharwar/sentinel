@@ -13,6 +13,7 @@ from typing import Annotated, Any
 import anyio
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.sse import EventSourceResponse, ServerSentEvent
+from langchain_core.callbacks import UsageMetadataCallbackHandler
 from langchain_core.messages import HumanMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 
@@ -29,7 +30,13 @@ from sentinel.models import (
     missing_provider_keys,
     spec_for,
 )
-from sentinel.observability import new_trace_handler, run_config, trace_id_of, tracing_configured
+from sentinel.observability import (
+    new_trace_handler,
+    run_config,
+    total_usage,
+    trace_id_of,
+    tracing_configured,
+)
 
 log = logging.getLogger("sentinel.api")
 router = APIRouter()
@@ -45,6 +52,9 @@ class Run:
     config: RunnableConfig
     graph_input: dict[str, Any]
     handler: Any = None
+    # Counts the tokens of every model call in the run: the agent's and the reranker's inside
+    # search_filings. The last reply's own usage_metadata covers only that one call.
+    usage: UsageMetadataCallbackHandler = field(default_factory=UsageMetadataCallbackHandler)
     started: float = field(default_factory=time.perf_counter)
 
     def latency_ms(self) -> float:
@@ -52,6 +62,9 @@ class Run:
 
     def trace_id(self) -> str | None:
         return trace_id_of(self.handler)
+
+    def tokens(self) -> Usage:
+        return Usage(**total_usage(self.usage))
 
 
 def prepare_run(body: AskRequest, request: Request, settings: SettingsDep) -> Run:
@@ -72,6 +85,7 @@ def prepare_run(body: AskRequest, request: Request, settings: SettingsDep) -> Ru
 
     streaming = request.url.path.endswith("/stream")
     handler = new_trace_handler(settings)
+    usage = UsageMetadataCallbackHandler()
     config = run_config(
         settings,
         run_name="ask_stream" if streaming else "ask",
@@ -80,6 +94,7 @@ def prepare_run(body: AskRequest, request: Request, settings: SettingsDep) -> Ru
         request_id=getattr(request.state, "request_id", None),
         tags=[ctx.tier.value, *(["stream"] if streaming else [])],
         handler=handler,
+        usage=usage,
     )
     return Run(
         ctx=ctx,
@@ -87,6 +102,7 @@ def prepare_run(body: AskRequest, request: Request, settings: SettingsDep) -> Ru
         config=config,
         graph_input={"messages": [HumanMessage(body.question)]},
         handler=handler,
+        usage=usage,
     )
 
 
@@ -139,13 +155,12 @@ async def ask(run: RunDep, request: Request) -> AskResponse:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, "the model call failed") from exc
 
     reply = result["messages"][-1]
-    usage = reply.usage_metadata or {}
     return AskResponse(
         answer=reply.text,
         model=run.spec.model,
         tier=run.ctx.tier,
         reasoning_effort=run.spec.reasoning_effort,
-        usage=Usage(**{k: usage.get(k, 0) for k in Usage.model_fields}),
+        usage=run.tokens(),
         tools_used=tools_used(result["messages"]),
         latency_ms=run.latency_ms(),
         trace_id=run.trace_id(),
@@ -221,6 +236,7 @@ async def ask_stream(run: RunDep, request: Request) -> AsyncIterator[ServerSentE
             "tier": run.ctx.tier.value,
             "reasoning_effort": run.spec.reasoning_effort,
             "tools_used": used,
+            "usage": run.tokens().model_dump(),
             "latency_ms": run.latency_ms(),
             "trace_id": run.trace_id(),
         },
