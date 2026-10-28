@@ -123,7 +123,7 @@ concepts behind each stage, and what Sentinel does at each one, are in
 runs on its own and writes output you can open in `.data/` (mounted from the app container).
 
 **Step 1, load:** download the latest 10-K or 10-Q, turn its HTML into clean text (hidden XBRL
-data removed, tables as `label | value` rows, curly quotes straightened) and split it at the
+data and page numbers removed, tables as `label | value` rows, curly quotes straightened) and split it at the
 filing's "Item" headings, skipping the table of contents.
 
 ```bash

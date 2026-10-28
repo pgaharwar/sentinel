@@ -8,7 +8,7 @@ we keep the filing's own section structure instead of one big blob.
 The four steps, in order:
 1. find_filing()       the latest 10-K or 10-Q for a ticker (SEC submissions API)
 2. download_once()     download its main HTML document, once (kept in .data/raw/)
-3. html_to_text()      drop hidden data and styling; tables become "label | value" rows
+3. html_to_text()      drop hidden data, styling and page numbers; tables become "a | b" rows
 4. split_sections()    cut the text at the filing's "Item" headings
 
 Alternatives: LangChain document loaders (for example `UnstructuredHTMLLoader`) or libraries
@@ -135,7 +135,7 @@ def html_to_text(html: str) -> str:
     for tag in soup.find_all(BLOCK_TAGS):
         tag.insert_after("\n")
 
-    return tidy(soup.get_text())
+    return drop_page_markers(tidy(soup.get_text()))
 
 
 # Curly quotes become straight ones, so a search for "management's" matches the text.
@@ -151,6 +151,38 @@ def tidy(text: str) -> str:
         if line or (kept and kept[-1]):  # at most one blank line in a row
             kept.append(line)
     return "\n".join(kept).strip()
+
+
+# A printed filing repeats a page number and a "Table of Contents" link (back to the top) on
+# every page. In the text they become stray lines, often in the middle of a sentence:
+#     "...may not be able to adopt our new" / "16" / "Table of Contents" / "products as fast..."
+# They add noise to embeddings, keyword search and what the model reads. "F-12" is the
+# numbering of the financial statement pages; 1 to 3 digits, so a year on its own line stays.
+PAGE_MARKER = re.compile(r"^(?:page\s+)?(?:F-)?\d{1,3}$|^table of contents$", re.IGNORECASE)
+SENTENCE_END = (".", "!", "?", ":", ";", '"', ")")
+
+
+def drop_page_markers(text: str) -> str:
+    """Remove page numbers and "Table of Contents" lines, and rejoin a paragraph that a page
+    break cut in two (the next line starts in lower case and the previous one didn't end)."""
+    kept: list[str] = []
+    after_break = False
+    for line in text.splitlines():
+        if PAGE_MARKER.match(line):
+            while kept and not kept[-1]:  # blank lines before the page break
+                kept.pop()
+            after_break = True
+            continue
+        if after_break and not line:  # blank lines after it
+            continue
+        if after_break and kept and line[:1].islower() and not kept[-1].endswith(SENTENCE_END):
+            kept[-1] += " " + line  # the same paragraph, continued on the next page
+        elif after_break and kept:
+            kept += ["", line]  # a new paragraph: keep the blank line between them
+        else:
+            kept.append(line)
+        after_break = False
+    return "\n".join(kept)
 
 
 # --- step 4: split into sections ----------------------------------------------------------------

@@ -11,7 +11,14 @@ from sentinel.cli import main
 from sentinel.config import get_settings
 from sentinel.data import http
 from sentinel.data.http import DataSourceError
-from sentinel.rag.load import html_to_text, load_filing, read_saved, save, split_sections
+from sentinel.rag.load import (
+    drop_page_markers,
+    html_to_text,
+    load_filing,
+    read_saved,
+    save,
+    split_sections,
+)
 
 SAMPLE_HTML = (Path(__file__).parent / "fixtures" / "sample_10k.html").read_text()
 
@@ -66,6 +73,45 @@ def test_tables_become_rows_without_spacer_cells() -> None:
     lines = html_to_text(SAMPLE_HTML).splitlines()
     assert "Data Center | $ | 47,525 | $ | 15,005" in lines
     assert "Fiscal 2025 | Fiscal 2024" in lines
+
+
+def test_page_numbers_and_contents_links_are_dropped_and_split_paragraphs_rejoined() -> None:
+    text = "\n".join(
+        [
+            "Customers may not be able to adopt our new",
+            "",
+            "16",
+            "",
+            "Table of Contents",
+            "",
+            "products as fast as forecasted.",
+            "F-12",
+            "TABLE OF CONTENTS",
+            "Item 7. Management's Discussion",
+        ]
+    )
+    assert drop_page_markers(text).splitlines() == [
+        "Customers may not be able to adopt our new products as fast as forecasted.",
+        "",
+        "Item 7. Management's Discussion",  # capitalised: a new paragraph, not a continuation
+    ]
+
+
+def test_page_markers_leave_real_text_alone() -> None:
+    text = "Revenue | $ | 16\n2025\nWe had 16 customers.\nSee the Table of Contents above."
+    assert drop_page_markers(text) == text  # numbers in rows and sentences, a year, a mention
+
+
+def test_html_page_breaks_disappear_from_the_text() -> None:
+    html = (
+        "<p>Customers may not be able to adopt our new</p>"
+        '<div style="text-align:center">16</div><hr style="page-break-after:always"/>'
+        '<div><a href="#toc">Table of Contents</a></div>'
+        "<p>products as fast as forecasted.</p>"
+    )
+    assert html_to_text(html) == (
+        "Customers may not be able to adopt our new products as fast as forecasted."
+    )
 
 
 # --- step 4: sections ------------------------------------------------------------------------
