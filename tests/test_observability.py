@@ -4,9 +4,12 @@ import os
 
 import langfuse.langchain
 import pytest
+from langchain_core.callbacks import UsageMetadataCallbackHandler
+from langchain_core.runnables import RunnableLambda
 
 from sentinel.config import Settings
-from sentinel.observability import new_trace_handler
+from sentinel.models import EchoChatModel
+from sentinel.observability import new_trace_handler, run_config, total_usage
 
 ENV_VAR = "LANGFUSE_TRACING_ENVIRONMENT"
 
@@ -37,3 +40,23 @@ def test_explicit_langfuse_environment_wins(
 def test_no_handler_and_no_environment_when_tracing_is_off(tracing_on: None) -> None:
     assert new_trace_handler(Settings(_env_file=None, tracing_enabled=False)) is None
     assert ENV_VAR not in os.environ
+
+
+async def test_usage_counts_model_calls_made_inside_other_steps() -> None:
+    # A tool that calls a model (like search_filings calling the reranker) doesn't pass the
+    # config on by hand; LangChain hands it down, so the run's usage counter still sees the call.
+    usage = UsageMetadataCallbackHandler()
+    model = EchoChatModel(label="fake:a")
+
+    async def tool_that_calls_a_model(question: str) -> str:
+        return (await model.ainvoke(question)).text  # no config passed here
+
+    config = run_config(Settings(_env_file=None), run_name="t", user_id="u", usage=usage)
+    await RunnableLambda(tool_that_calls_a_model).ainvoke("one two", config=config)  # 2 in, 3 out
+    await model.ainvoke("three", config=config)  # 1 in, 2 out
+    assert total_usage(usage) == {"input_tokens": 3, "output_tokens": 5, "total_tokens": 8}
+    assert usage in config["callbacks"]
+
+
+def test_usage_is_zero_when_nothing_was_called() -> None:
+    assert total_usage(UsageMetadataCallbackHandler())["total_tokens"] == 0

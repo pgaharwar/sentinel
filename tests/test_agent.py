@@ -223,3 +223,37 @@ def test_stream_sends_tool_events(monkeypatch: pytest.MonkeyPatch, finnhub_up: N
     done = json.loads(events[-1][1][6:])
     assert events[-1][0] == "event: done"
     assert done["tools_used"] == ["get_stock_quote", "get_stock_quote"]
+
+
+def counted(text: str, tokens_in: int, tokens_out: int, **kwargs: object) -> AIMessage:
+    """A scripted reply that reports its token usage, as a real provider does."""
+    usage = {
+        "input_tokens": tokens_in,
+        "output_tokens": tokens_out,
+        "total_tokens": tokens_in + tokens_out,
+    }
+    return AIMessage(text, usage_metadata=usage, response_metadata={"model_name": "m"}, **kwargs)
+
+
+def test_usage_counts_every_model_call_in_the_run(
+    monkeypatch: pytest.MonkeyPatch, finnhub_up: None
+) -> None:
+    replies = (
+        counted("", 1000, 20, tool_calls=[tool_call("get_stock_quote", ticker="NVDA")]),
+        counted("NVDA is at $190.50.", 1300, 15),
+    )
+    expected = {"input_tokens": 2300, "output_tokens": 35, "total_tokens": 2335}
+
+    use_model(monkeypatch, *replies)
+    with TestClient(create_app()) as client:
+        body = client.post("/v1/ask", json={"question": "NVDA price?"}).json()
+    assert body["usage"] == expected  # both calls, not only the last reply's 1,315
+
+    use_model(monkeypatch, *replies)
+    with (
+        TestClient(create_app()) as client,
+        client.stream("POST", "/v1/ask/stream", json={"question": "NVDA price?"}) as r,
+    ):
+        raw = "".join(r.iter_text())
+    done = json.loads(raw.strip().split("\n\n")[-1].split("\n")[1][6:])
+    assert done["usage"] == expected

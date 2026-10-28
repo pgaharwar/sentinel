@@ -719,6 +719,8 @@ the agent says the text isn't available instead of answering from memory.
 
 **Cost:** each `search_filings` call runs the reranker (20 model calls), and the agent may call
 it more than once per question. The tool-round cap (`SENTINEL_MAX_TOOL_ROUNDS`) bounds that.
+`usage` in the `/v1/ask` response includes those reranker calls, so you can see what a
+filings question really costs (typically several times a price question).
 
 **Try it** (the stack running, NVDA's 10-K stored):
 
