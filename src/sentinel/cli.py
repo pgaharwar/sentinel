@@ -13,6 +13,7 @@ sections), prints what it found and saves the result under ``.data/filings/``.
 ``sentinel rag search "question"`` runs step 5: vector and keyword search, fused with RRF.
 ``sentinel rag rerank "question"`` runs step 6: search for 20 candidates, then a model grades each.
 ``sentinel rag answer "question"`` runs step 7: retrieve the best passages and answer from them.
+``sentinel rag eval`` runs step 8: the golden questions through search and rerank, scored.
 Quotes around the question are optional: ``sentinel rag search export controls`` works too.
 """
 
@@ -46,6 +47,7 @@ from sentinel.observability import (
     tracing_configured,
 )
 from sentinel.rag import embed as rag_embed
+from sentinel.rag import evaluate as rag_eval
 from sentinel.rag import generate as rag_generate
 from sentinel.rag import load as rag_load
 from sentinel.rag import rerank as rag_rerank
@@ -425,6 +427,55 @@ async def _rag_answer(question: str, ticker: str | None, form: str | None, top: 
     return 0
 
 
+async def _rag_eval(golden: str) -> int:
+    settings = get_settings()
+    path = rag_eval.GOLDEN_DIR / f"{golden}.json"
+    if not path.exists():
+        names = ", ".join(sorted(p.stem for p in rag_eval.GOLDEN_DIR.glob("*.json")))
+        print(f"No golden set {golden!r}. Available: {names}", file=sys.stderr)
+        return 1
+    cases = rag_eval.load_cases(path)
+    try:
+        conn = await rag_store.connect(settings.database_url)
+    except psycopg.OperationalError:
+        where = _where(settings.database_url)
+        print(f"Can't reach Postgres at {where}: is the stack up (`make up`)?", file=sys.stderr)
+        return 1
+
+    answerable = sum(1 for case in cases if case.evidence)
+    print(f"golden set: {golden} ({len(cases)} questions, {answerable} with an answer)")
+    print(f"embedding:  {settings.embedding_model}   reranker: {settings.fast_model}\n")
+    print("rank of the first passage with the evidence (- = not among the 20 candidates)")
+    print(f"{'vector':>6} {'words':>6} {'fused':>6} {'rerank':>6} {'grade':>5}  question")
+
+    started = time.perf_counter()
+    results = []
+    async with conn:
+        await rag_store.create_schema(conn)
+        for case in cases:  # one at a time: each already makes 20 reranker calls at once
+            result = await rag_eval.evaluate_case(conn, case, settings)
+            results.append(result)
+            ranks = [f"#{r}" if r else "-" for r in result.ranks.values()]
+            note = "" if case.evidence else "  (no answer in the filing)"
+            print(
+                f"{ranks[0]:>6} {ranks[1]:>6} {ranks[2]:>6} {ranks[3]:>6} "
+                f"{result.best_grade:5.0f}  {case.question[:70]}{note}"
+            )
+    seconds = time.perf_counter() - started
+
+    print(f"\n{'stage':8}  hit@{rag_eval.TOP}    MRR  found in {rag_rerank.CANDIDATES}")
+    for stage in rag_eval.STAGES:
+        hit = rag_eval.hit_rate(results, stage)
+        mrr = rag_eval.mean_reciprocal_rank(results, stage)
+        found = rag_eval.hit_rate(results, stage, k=rag_rerank.CANDIDATES)
+        print(f"{stage:8}  {hit:5.0%}  {mrr:5.2f}  {found:10.0%}")
+    no_answer = [f"{r.best_grade:.0f}" for r in results if not r.case.evidence]
+    if no_answer:
+        print(f"\nbest grade for questions the filing can't answer: {', '.join(no_answer)}")
+    print(f"{len(cases)} questions in {seconds:.0f} s")
+    return 0
+
+
 def _print_ranking(title: str, hits: list[rag_search.Hit]) -> None:
     print(title)
     if not hits:
@@ -498,6 +549,8 @@ def main(argv: list[str] | None = None) -> int:
     answer.add_argument("--ticker", help="only this company, e.g. NVDA")
     answer.add_argument("--form", choices=rag_load.FORMS, help="only 10-K or only 10-Q")
     answer.add_argument("--top", type=int, default=5, help="passages to answer from")
+    evaluate = rag_steps.add_parser("eval", help="step 8: score search and rerank on a golden set")
+    evaluate.add_argument("golden", nargs="?", default="nvda_10k", help="golden set name")
     args = parser.parse_args(argv)
     # A question can arrive as several words: typed without quotes, or split at the spaces by
     # an IDE run configuration. Either way it's one question.
@@ -524,6 +577,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_rag_rerank(args.question, args.ticker, args.form, args.top))
     if args.command == "rag" and args.step == "answer":
         return asyncio.run(_rag_answer(args.question, args.ticker, args.form, args.top))
+    if args.command == "rag" and args.step == "eval":
+        return asyncio.run(_rag_eval(args.golden))
     return asyncio.run(_smoke(Tier(args.tier), args.effort, args.question))
 
 
