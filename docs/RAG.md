@@ -14,7 +14,7 @@ it has a short outline of the plan.
 | 5 | Search | Built | `src/sentinel/rag/search.py` |
 | 6 | Rerank | Built | `src/sentinel/rag/rerank.py` |
 | 7 | Generate | Built | `src/sentinel/rag/retrieve.py`, `generate.py`; `search_filings` in `tools.py` |
-| 8 | Evaluate | Next | a golden set of questions |
+| 8 | Evaluate | Retrieval built; answer quality next | `src/sentinel/rag/evaluate.py`, `golden/nvda_10k.json` |
 
 ## What RAG is, and what it's for here
 
@@ -750,14 +750,95 @@ passages it returned, and the reranker's model calls nested under it.
 - **Bigger context instead of retrieval:** put the whole filing (100,000+ tokens) in the prompt.
   Works for one document, costs far more per question, and doesn't scale to many filings.
 
-## Step 8: Evaluate (planned)
+## Step 8: Evaluate
 
-**Concept:** measure, don't guess. **Retrieval** metrics check whether the right passages were
-found (hit rate and recall at k, MRR); **generation** metrics check whether the answer is
-supported by those passages (faithfulness) and answers the question (relevance).
+### The concept
 
-**Plan:** a small golden set of questions per covered company, with the section that answers
-each. Used to pick the chunk size, the embedding model and whether reranking helps.
+Every step so far involved choices: 400-word chunks, 20 candidates, RRF, a reranker. One good
+example ("the H20 answer moved from #18 to #4") doesn't tell you whether a choice helps in
+general. **Evaluation** runs a fixed set of questions with known answers (a **golden set**)
+through the pipeline and turns the results into numbers, so two versions can be compared on
+the same questions.
+
+Two halves, measured separately, because they fail separately:
+
+- **Retrieval:** did the right passages come back, and how high? (hit rate, recall, MRR)
+- **Generation:** does the answer stick to those passages (**faithfulness**) and actually
+  answer the question (**answer relevance**)? These need a model as judge.
+
+Retrieval comes first: if the right passage isn't retrieved, no prompt can produce a correct
+answer from it.
+
+### What we do
+
+Retrieval evaluation, in `src/sentinel/rag/evaluate.py`:
+
+- **The golden set** (`src/sentinel/rag/golden/nvda_10k.json`): 14 questions about NVIDIA's
+  FY2026 10-K. Each one has **evidence**: a short phrase the answering passage contains, such
+  as `"$60 million in H20 revenue"`. Two questions have no evidence ("revenue in 2030?"): the
+  filing can't answer them.
+- **Why evidence, not chunk ids:** ids change whenever the filing is re-split (different chunk
+  size, the page-number fix). A phrase survives re-chunking, and it handles facts the filing
+  repeats in several sections (H20 is in Business, Risk Factors and MD&A): any of them counts.
+  Matching ignores case and spacing.
+- **The questions are reworded**, not copied from the filing ("What import duty applies to
+  H200 chips..." for "a 25% tariff upon importation"), so they test meaning, not just
+  matching words.
+- **`evaluate_case()`** runs search and reranks *all* 20 candidates, then records the rank of
+  the first relevant passage in each list: vector, keyword, fused and reranked.
+- **The metrics**, over the questions that have an answer:
+  - **hit@5:** the share with a relevant passage in the top 5, which is what the answer model
+    reads;
+  - **MRR** (mean reciprocal rank): the average of 1/rank (1 for first place, 0.5 for second, 0
+    if missing), which rewards putting the answer *first*;
+  - **found in 20:** whether search returned it among the candidates at all. This is the
+    reranker's ceiling: it can reorder candidates, never add one.
+- **Questions with no answer** report the reranker's best grade. A low best grade (5 or less)
+  means the pipeline correctly found nothing; a 10 would mean it "found" an answer that isn't
+  there.
+
+### Run it
+
+```bash
+make rag-eval          # 14 questions: about 280 reranker calls, roughly a minute, a few cents
+```
+
+```text
+rank of the first passage with the evidence (- = not among the 20 candidates)
+vector  words  fused rerank grade  question
+    #?     #?     #?     #?     ?  How much revenue did NVIDIA make from H20 under the export...
+    #?      -     #?     #?     ?  What import duty applies to H200 chips shipped to China...
+...      (- means not among the 20 candidates)
+stage     hit@5    MRR  found in 20
+vector      ...
+keyword     ...
+fused       ...
+reranked    ...
+```
+
+The layout only: your run fills in the real ranks and scores. How to read it:
+
+- **reranked vs fused**, in hit@5 and MRR: what the reranker buys for its 20 calls per question.
+- **found in 20** below 100%: answers lost before reranking. Raise `CANDIDATES` or improve search.
+- **vector vs keyword:** which questions each one finds alone; fused should be at least as good
+  as the better of the two.
+- After any change (chunk size, embedding model, the loader fix), re-index and run it again;
+  only compare runs on the same golden set.
+
+A 14-question set is a smoke test, not a benchmark: one question is 8% of hit@5. Add questions
+as you find interesting ones (the evidence must be copied exactly from the filing), and keep
+some that the filing can't answer.
+
+### Alternatives
+
+- **Frameworks:** RAGAS, DeepEval and TruLens compute retrieval metrics plus LLM-judged ones
+  (context precision and recall, faithfulness, answer relevance). Langfuse can hold the golden
+  set as a dataset and store scores per run.
+- **Labelled chunks or sections** instead of phrases: more precise, but tied to one chunking.
+- **Model-generated golden sets:** have a model write questions from random chunks. Fast and
+  large, but the questions tend to copy the chunk's wording, which flatters keyword search.
+- **nDCG / recall@k with several relevant passages per question:** finer-grained when many
+  passages are partly relevant.
 
 ## Glossary
 

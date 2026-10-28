@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup env up down logs ps check lint fmt typecheck test smoke config rag-load rag-split rag-embed rag-similar rag-store rag-db rag-search rag-rerank rag-answer psql
+.PHONY: help setup env up down logs ps check lint fmt typecheck test smoke config rag-load rag-split rag-embed rag-similar rag-store rag-db rag-search rag-rerank rag-answer rag-eval psql
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -75,3 +75,6 @@ rag-rerank: ## RAG step 6: search, then rerank with the model, e.g. make rag-rer
 
 rag-answer: ## RAG step 7: answer from the filings with citations, e.g. make rag-answer Q="How much H20 revenue?" T=NVDA
 	docker compose exec app sentinel rag answer "$(Q)" $(if $(T),--ticker $(T)) $(if $(FORM),--form $(FORM))
+
+rag-eval: ## RAG step 8: score search and rerank on a golden set, e.g. make rag-eval (or GOLDEN=nvda_10k)
+	docker compose exec app sentinel rag eval $(or $(GOLDEN),nvda_10k)

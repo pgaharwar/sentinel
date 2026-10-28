@@ -93,7 +93,7 @@ companies followed closely, whose filings Phase 3 indexes.
 | --- | --- | --- |
 | 1 | Foundation: config, model tiers with reasoning effort, minimal graph, API with streaming, Langfuse, Docker Compose, CI | Done |
 | 2 | First agent: tool-calling loop with Finnhub and EDGAR company-facts tools | Done |
-| 3 | RAG over filings: ingestion, hybrid search, reranking, citations, agentic RAG subgraph | In progress (steps 1-7 built, with the `search_filings` agent tool; evaluate next) |
+| 3 | RAG over filings: ingestion, hybrid search, reranking, citations, agentic RAG subgraph | In progress (steps 1-8 built: retrieval evaluation on a golden set; answer-quality evaluation next) |
 | 4 | Memory and context: Postgres checkpointer, long-term store, history trimming | Planned |
 | 5 | Supervisor and subagents (`Command`, `Send`) | Planned |
 | 6 | Compliance, guardrails, PII masking, authentication, human approval | Planned |
@@ -132,3 +132,4 @@ companies followed closely, whose filings Phase 3 indexes.
 | 2026-10-27 | Agentic RAG as one tool, `search_filings`, returning passages (source, link, relevance, text), not an answer; the agent generates under a cite-the-source rule | The agent decides when and what to search and can combine text with exact figures; one tool is the smallest step, and a retrieve-grade-rewrite subgraph can come later if evaluation shows single searches miss |
 | 2026-10-28 | Token usage per request counted by a `UsageMetadataCallbackHandler` in the run config, not read from the last reply | The last reply covers one call; the callback sees every model call in the run, including those inside tools (the reranker), so `/v1/ask` reports what the request really cost |
 | 2026-10-28 | Loader drops page numbers (1-3 digits, `F-n`) and "Table of Contents" lines, and rejoins paragraphs split by a page break | They appeared mid-sentence in retrieved passages; the narrow pattern leaves years and numbers inside sentences or table rows alone |
+| 2026-10-28 | Retrieval evaluation on a golden set where relevance is an evidence phrase in the passage, not a chunk id; rank recorded at every stage; hit@5, MRR, found-in-20 | Phrases survive re-chunking and repeated facts; per-stage ranks show what fusion and reranking each add, and found-in-20 shows the reranker's ceiling |
