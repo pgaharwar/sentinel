@@ -89,7 +89,12 @@ Two things matter beyond "get the text out":
      spacer cells SEC tables use, so a number stays next to its label;
    - adds a line break after block elements only, so inline tags (like the XBRL tags wrapped
      around numbers) stay inside their sentence;
-   - straightens curly quotes and collapses whitespace (`tidy()`).
+   - straightens curly quotes and collapses whitespace (`tidy()`);
+   - removes the **page furniture** printed on every page: the page number ("16", "F-12") and
+     the "Table of Contents" link back to the top (`drop_page_markers()`). These used to land in
+     the middle of sentences ("...adopt our new / 16 / Table of Contents / products as fast...")
+     and showed up in search results. When a page break cut a paragraph in two (the next line
+     starts in lower case and the previous one didn't end a sentence), the halves are rejoined.
 
    Parsing a multi-megabyte page is about a second of CPU, so it runs in a thread
    (`asyncio.to_thread`) and doesn't block the event loop.
