@@ -113,7 +113,9 @@ the model instead of crashing the run, so the answer says what is missing. After
 
 For a step-by-step walkthrough of one request (dependency injection, the graph's nodes and
 edges, how the model picks tools, why tool rounds are capped), see
-[`docs/HOW_ASK_WORKS.md`](docs/HOW_ASK_WORKS.md).
+[`docs/HOW_ASK_WORKS.md`](docs/HOW_ASK_WORKS.md). For LangChain itself (messages, chat models,
+tools, runnables, callbacks, streaming, `create_agent`, and where Sentinel uses each), see the
+tutorial in [`docs/LANGCHAIN.md`](docs/LANGCHAIN.md).
 
 ## RAG over filings (Phase 3, in progress)
 
