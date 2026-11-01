@@ -30,7 +30,7 @@ Every change should make the concepts easier to follow, not harder.
 - **Docs move with code.** Every change that alters behaviour, configuration, commands or
   architecture updates `README.md` and/or `DESIGN.md` in the *same* pull request. New decisions
   get a row in the decision log in `DESIGN.md`. Every RAG change also updates `docs/RAG.md`
-  (concept, what we do, how to run it, alternatives).
+  (concept, what we do, how to run it, alternatives); every eval change updates `docs/EVALS.md`.
 - **Green before merge.** Run `make check` (ruff, mypy, pytest) locally; CI runs the same checks.
 - Never push directly to `main` except for the initial scaffold.
 
