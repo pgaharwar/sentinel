@@ -752,6 +752,9 @@ passages it returned, and the reranker's model calls nested under it.
 
 ## Step 8: Evaluate
 
+Evaluation as a whole (kinds of evals, every metric with formulas, LLM judges, online evals,
+frameworks) has its own guide: [`EVALS.md`](EVALS.md). This section covers what step 8 builds.
+
 ### The concept
 
 Every step so far involved choices: 400-word chunks, 20 candidates, RRF, a reranker. One good
@@ -841,6 +844,9 @@ some that the filing can't answer.
   passages are partly relevant.
 
 ## Glossary
+
+Evaluation terms (recall@k, nDCG, faithfulness, LLM as judge, ...) are in the
+[`EVALS.md` glossary](EVALS.md#14-glossary).
 
 | Term | Meaning |
 | --- | --- |
