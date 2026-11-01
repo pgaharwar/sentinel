@@ -52,6 +52,7 @@ Every change should make the concepts easier to follow, not harder.
 | RAG step 6: rerank the search results with the model | `make rag-rerank Q="..." T=NVDA` |
 | RAG step 7: answer from the filings, with citations | `make rag-answer Q="..." T=NVDA` |
 | RAG step 8: score retrieval on the golden set | `make rag-eval` |
+| Score the agent's tools, rounds and errors on its golden set | `make agent-eval` |
 | SQL prompt in the app database | `make psql` |
 
 ## Code style: simple and readable
@@ -96,7 +97,8 @@ easy to follow. It doesn't have to be perfect; it has to be simple.
 - Database tests (marked `@needs_db` in `tests/test_rag_*.py`) run against a real
   Postgres with pgvector when `SENTINEL_TEST_DATABASE_URL` names a database ending in `_test`,
   and skip otherwise. CI provides one.
-- Anything that needs a real model or service is an explicit opt-in (for now: `make smoke`).
+- Anything that needs a real model or service is an explicit opt-in (`make smoke`, `make rag-eval`,
+  `make agent-eval`).
 
 ## Layout
 
@@ -110,7 +112,8 @@ src/sentinel/
   tools.py           agent tools (return JSON or "Error: ..." text, never raise)
   rag/               RAG pipeline, one module per step (load, split, embed, store, search, rerank,
                      retrieve = search + rerank, generate, evaluate; golden/ question sets)
-  graphs/            LangGraph graphs (state.py holds state + RunContext; ask.py is the agent)
+  graphs/            LangGraph graphs (state.py holds state + RunContext; ask.py is the agent;
+                     evaluate.py scores the agent's trajectories; golden/ question sets)
   api/               FastAPI app, routes, schemas
   cli.py             `sentinel config`, `sentinel smoke`, `sentinel rag ...`
 tests/               pytest suite (fake and scripted models, mocked HTTP; fakes.py, fixtures/)

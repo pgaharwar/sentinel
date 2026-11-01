@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup env up down logs ps check lint fmt typecheck test smoke config rag-load rag-split rag-embed rag-similar rag-store rag-db rag-search rag-rerank rag-answer rag-eval psql
+.PHONY: help setup env up down logs ps check lint fmt typecheck test smoke config rag-load rag-split rag-embed rag-similar rag-store rag-db rag-search rag-rerank rag-answer rag-eval agent-eval psql
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -78,3 +78,6 @@ rag-answer: ## RAG step 7: answer from the filings with citations, e.g. make rag
 
 rag-eval: ## RAG step 8: score search and rerank on a golden set, e.g. make rag-eval (or GOLDEN=nvda_10k)
 	docker compose exec app sentinel rag eval $(or $(GOLDEN),nvda_10k)
+
+agent-eval: ## Score the agent's tool choice, rounds and errors on its golden set
+	docker compose exec app sentinel agent eval $(or $(GOLDEN),agent)

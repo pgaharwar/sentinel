@@ -111,6 +111,16 @@ ticker) returns an error message to
 the model instead of crashing the run, so the answer says what is missing. After
 `SENTINEL_MAX_TOOL_ROUNDS` rounds the model must answer with what it has.
 
+**Evaluate the agent:** run 10 golden questions through the agent, each with the tools a good
+run must call, and report per question whether those tools ran (plus any extra ones), the
+number of tool rounds, tool errors, tokens and time, then the totals. Run it after changing the
+prompt, a tool description, the model or the round cap. See
+[`docs/EVALS.md`](docs/EVALS.md#7-agent-metrics) for how to read it.
+
+```bash
+make agent-eval    # needs the stack up, API keys, and NVDA's 10-K stored for the filings questions
+```
+
 For a step-by-step walkthrough of one request (dependency injection, the graph's nodes and
 edges, how the model picks tools, why tool rounds are capped), see
 [`docs/HOW_ASK_WORKS.md`](docs/HOW_ASK_WORKS.md). For LangChain itself (messages, chat models,

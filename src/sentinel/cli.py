@@ -1,4 +1,4 @@
-"""Command line: ``sentinel config``, ``sentinel smoke`` and ``sentinel rag ...``.
+"""Command line: ``sentinel config``, ``smoke``, ``rag ...`` and ``agent eval``.
 
 ``sentinel smoke`` makes one real model call through the graph and prints the answer, token
 usage, latency and (when tracing is on) the Langfuse trace link. Use it after changing models,
@@ -14,6 +14,7 @@ sections), prints what it found and saves the result under ``.data/filings/``.
 ``sentinel rag rerank "question"`` runs step 6: search for 20 candidates, then a model grades each.
 ``sentinel rag answer "question"`` runs step 7: retrieve the best passages and answer from them.
 ``sentinel rag eval`` runs step 8: the golden questions through search and rerank, scored.
+``sentinel agent eval`` runs the agent's golden questions and scores tools, rounds and errors.
 Quotes around the question are optional: ``sentinel rag search export controls`` works too.
 """
 
@@ -34,6 +35,7 @@ from langchain_core.messages import HumanMessage
 
 from sentinel.config import ReasoningEffort, Tier, get_settings
 from sentinel.data.http import DataSourceError
+from sentinel.graphs import evaluate as agent_eval
 from sentinel.graphs.ask import build_ask_graph, tools_used
 from sentinel.graphs.state import RunContext
 from sentinel.models import ModelConfigError, build_chat_model, missing_provider_keys, spec_for
@@ -476,6 +478,78 @@ async def _rag_eval(golden: str) -> int:
     return 0
 
 
+async def _agent_eval(golden: str) -> int:
+    settings = get_settings()
+    path = agent_eval.GOLDEN_DIR / f"{golden}.json"
+    if not path.exists():
+        names = ", ".join(sorted(p.stem for p in agent_eval.GOLDEN_DIR.glob("*.json")))
+        print(f"No golden set {golden!r}. Available: {names}", file=sys.stderr)
+        return 1
+    missing = missing_provider_keys(settings)
+    if missing:
+        print(f"Missing API key(s): {', '.join(missing)}. Add them to .env.", file=sys.stderr)
+        return 2
+    cases = agent_eval.load_cases(path)
+    # One Langfuse session per eval run, so its traces can be opened together.
+    session_id = f"agent-eval-{time.strftime('%Y%m%d-%H%M%S')}"
+
+    print(f"golden set: {golden} ({len(cases)} questions)")
+    print(
+        f"model:      {settings.model_for(Tier.FAST)} "
+        f"(reasoning effort: {settings.effort_for(Tier.FAST)})   "
+        f"max tool rounds: {settings.max_tool_rounds}\n"
+    )
+    print(f"{'tools':5} {'rounds':>6} {'errors':>6} {'tokens':>7} {'secs':>5}  question")
+
+    started = time.perf_counter()
+    results = []
+    failed = 0
+    for case in cases:  # one at a time: a filings search already makes 20 reranker calls
+        try:
+            result = await agent_eval.evaluate_case(case, settings, session_id)
+        except Exception as exc:  # a provider outage shouldn't throw away the finished cases
+            failed += 1
+            print(f"{'FAIL':5}  {type(exc).__name__}: {exc}  ({case.question[:50]})")
+            continue
+        results.append(result)
+        verdict = "miss" if result.missing else "ok"
+        errors = f"{result.errors}{'' if agent_eval.error_ok(result) else '!'}"
+        print(
+            f"{verdict:5} {result.rounds:6} {errors:>6} {result.tokens:7,} "
+            f"{result.seconds:5.1f}  {case.question[:70]}"
+        )
+        notes = [f"called: {', '.join(result.called) or '(none)'}"]
+        if result.missing:
+            notes.append(f"missing: {', '.join(result.missing)}")
+        if result.extra:
+            notes.append(f"extra: {', '.join(result.extra)}")
+        print(f"{'':35}{'   '.join(notes)}")
+    seconds = time.perf_counter() - started
+
+    if not results:
+        print("\nNo question finished.", file=sys.stderr)
+        return 1
+    n = len(results)
+    rounds = [r.rounds for r in results]
+    capped = sum(1 for r in results if r.rounds >= settings.max_tool_rounds)
+    errors_wrong = sum(1 for r in results if not agent_eval.error_ok(r))
+    tokens = sum(r.tokens for r in results)
+    selection = agent_eval.tool_selection_rate(results)
+    traces = f"Langfuse session {session_id}" if tracing_configured(settings) else "(tracing off)"
+    print(f"\ntool selection:  {selection:.0%} called every expected tool")
+    print(f"no extra tools:  {agent_eval.no_extra_rate(results):.0%}")
+    print(
+        f"rounds:          mean {sum(rounds) / n:.1f}, max {max(rounds)}; "
+        f"{capped} hit the cap of {settings.max_tool_rounds}"
+    )
+    print(f"tool errors:     {errors_wrong} question(s) not as expected (marked !)")
+    print(f"tokens:          {tokens:,} in all, {tokens // n:,} per question")
+    print(f"time:            {seconds:.0f} s for {n} questions, {failed} failed")
+    print(f"traces:          {traces}")
+    flush_traces(settings)
+    return 0 if not failed else 1
+
+
 def _print_ranking(title: str, hits: list[rag_search.Hit]) -> None:
     print(title)
     if not hits:
@@ -551,6 +625,12 @@ def main(argv: list[str] | None = None) -> int:
     answer.add_argument("--top", type=int, default=5, help="passages to answer from")
     evaluate = rag_steps.add_parser("eval", help="step 8: score search and rerank on a golden set")
     evaluate.add_argument("golden", nargs="?", default="nvda_10k", help="golden set name")
+    agent = sub.add_parser("agent", help="evaluate the research agent")
+    agent_steps = agent.add_subparsers(dest="step", required=True)
+    agent_evaluate = agent_steps.add_parser(
+        "eval", help="run the golden questions through the agent; score tools, rounds, errors"
+    )
+    agent_evaluate.add_argument("golden", nargs="?", default="agent", help="golden set name")
     args = parser.parse_args(argv)
     # A question can arrive as several words: typed without quotes, or split at the spaces by
     # an IDE run configuration. Either way it's one question.
@@ -579,6 +659,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_rag_answer(args.question, args.ticker, args.form, args.top))
     if args.command == "rag" and args.step == "eval":
         return asyncio.run(_rag_eval(args.golden))
+    if args.command == "agent" and args.step == "eval":
+        return asyncio.run(_agent_eval(args.golden))
     return asyncio.run(_smoke(Tier(args.tier), args.effort, args.question))
 
 

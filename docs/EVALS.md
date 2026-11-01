@@ -61,8 +61,8 @@ cells of this table.
 | **Unit tests** | Does the code do what it says? (fake models, no network) | `make check`, every commit and in CI |
 | **Smoke test** | Does the whole thing *run* with real services? One request, no score. | `make smoke`: one real question through the agent |
 | **Offline eval: component** | How good is one stage, on known questions? | `make rag-eval`: retrieval only, 14 questions |
-| **Offline eval: end-to-end** | How good are the final answers, on known questions? | planned (answer quality) |
-| **Regression eval** | Did a change make anything worse? (an offline eval compared with the last run) | `make rag-eval` before and after a change |
+| **Offline eval: end-to-end** | How good are the final answers, on known questions? | `make agent-eval`: the agent's steps (tools, rounds, errors), 10 questions; answer quality planned |
+| **Regression eval** | Did a change make anything worse? (an offline eval compared with the last run) | `make rag-eval` and `make agent-eval` before and after a change |
 | **Online eval** | How good is each live answer, without knowing the right answer? | planned (per-request scores in Langfuse) |
 | **Human review** | Do people agree with the scores? | planned (Langfuse annotation queues) |
 | **User feedback** | Did the user find it useful? | planned (thumbs up/down as a score) |
@@ -70,7 +70,8 @@ cells of this table.
 So `make rag-eval` is an **offline, component-level, reference-based retrieval eval**, judged by
 code. With 14 questions it works as a **smoke-scale regression check**: big enough to catch a
 broken pipeline or a clear regression, too small to rank two close configurations (section 11).
-It doesn't look at answers or at the agent. Those are the next evals to build.
+It doesn't look at answers or at the agent. `make agent-eval` covers the agent's steps
+(section 7); answer quality is the next eval to build.
 
 ### The eval loop
 
@@ -99,7 +100,7 @@ cases; the offline eval stops them from coming back.
 | `make rag-eval`: hit@5, MRR, found-in-20 per stage | offline, retrieval, reference-based | code (evidence phrases) | built |
 | recall@k, precision@k, nDCG on the same set | offline, retrieval | code | next |
 | Answer quality: faithfulness, relevance, correctness, citations, refusals | offline, end-to-end | code + LLM judge | next |
-| Agent: right tools, rounds, errors | offline, end-to-end | code | planned |
+| Agent: right tools, rounds, errors, cost (`make agent-eval`) | offline, end-to-end | code | built |
 | Per-request scores (citations, faithfulness on a sample, cost, latency) | online, reference-free | code + LLM judge | planned |
 | Human review and user feedback | online | humans | planned |
 
@@ -371,6 +372,38 @@ Sentinel's traces already show trajectories: in one H20 question the agent calle
 `search_filings`, `get_financials` *and* `get_company_profile`; a tool-selection eval would mark
 the profile call as unnecessary.
 
+### What `make agent-eval` measures
+
+The golden set (`src/sentinel/graphs/golden/agent.json`) gives each question the tools a good
+run must call, and an optional `"expects_error": true` when a tool failing *is* the test (an
+unknown ticker). The real agent answers each question, and code reads the message history
+afterwards (`sentinel.graphs.evaluate`):
+
+| Column / line | Computed from | Reads as |
+| --- | --- | --- |
+| `tools` ok / miss | expected tools ⊆ tools that ran (a **superset** match: any order, repeats fine) | `miss` = it answered without data it needed: the serious failure |
+| `extra` | tools that ran but weren't expected | cost and latency; often an unclear prompt or tool description |
+| `rounds` | AI messages that asked for tools | efficiency; hitting `SENTINEL_MAX_TOOL_ROUNDS` means it was forced to answer |
+| `errors` | tool results starting with `Error:` | `!` = an error the case didn't expect, or no error where it did |
+| `tokens`, `secs` | every model call in the run (the reranker inside `search_filings` included) | cost per question |
+
+Why a superset match and not the exact sequence: "compare AMD's and NVIDIA's net income" is a
+good run whether the two `get_financials` calls happen in one round or two. Exact-sequence and
+argument checks break on that kind of harmless variation; they're worth adding for a step whose
+order really matters.
+
+When to run it: after changing the system prompt, a tool's description, the model or its
+reasoning effort, or `SENTINEL_MAX_TOOL_ROUNDS`. After a RAG change (chunking, embeddings,
+reranking), `make rag-eval` is the sharper check; `make agent-eval` then shows whether the
+agent still picks `search_filings` and how many tokens a filings question costs.
+
+It needs the stack up (`make up`), the API keys, and NVIDIA's 10-K stored (`make rag-store
+T=NVDA`) for the filings questions. It calls the real model, so it's an explicit command, not
+part of `make check`, and results vary a little between runs: read a changed row in the trace
+before trusting it. Every run is traced to Langfuse under one session (`agent-eval-<time>`, tag
+`agent-eval`), so a surprising row can be opened step by step. The scores themselves stay in the
+terminal for now; storing them in Langfuse is roadmap step 6.
+
 ---
 
 ## 8. Operational metrics
@@ -521,8 +554,9 @@ Built by hand first (to learn what the numbers mean), one small PR at a time:
 2. **Answer quality** (offline, code + judge): golden cases gain a reference answer; for each,
    run `rag answer` and score faithfulness (claim-level judge), answer relevance, correctness,
    citation validity and refusals on the unanswerable cases. `make rag-eval-answers`.
-3. **Agent trajectories** (offline, code): cases gain expected tools; run the agent and score
-   tool selection, rounds, errors and cost.
+3. **Agent trajectories** (offline, code), **built**: `make agent-eval` runs 10 questions with
+   expected tools through the agent and scores tool selection, extra tools, rounds, errors and
+   cost (section 7).
 4. **Per-request evals** (online): free checks on every request (citations, tool errors,
    cost, latency, best reranker grade) and a sampled faithfulness judge, sent to Langfuse as
    scores on the trace, after the response.
