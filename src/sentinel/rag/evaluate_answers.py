@@ -86,10 +86,11 @@ async def evaluate_answer(
     started = time.perf_counter()
     passages = await retrieve(conn, case.question, settings, case.ticker)
     answer = await generate(case.question, passages, settings)
-    # The golden set pins the parts (one part: the whole question, unless listed), so the same
-    # question is always judged against the same parts and runs stay comparable.
-    parts = case.parts or [case.question]
-    judgment = await judge_answer(case.question, passages, answer.text, settings, parts)
+    # The golden set pins the parts (drafted by `golden-parts`, reviewed by a person), so the
+    # same question is always judged against the same parts and runs stay comparable.
+    if not case.parts:
+        raise ValueError(f"no parts for {case.question!r}: run `sentinel rag golden-parts`")
+    judgment = await judge_answer(case.question, passages, answer.text, settings, case.parts)
     return AnswerResult(
         case=case,
         answer=answer.text,

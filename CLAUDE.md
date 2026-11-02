@@ -56,6 +56,7 @@ Every change should make the concepts easier to follow, not harder.
 | RAG step 7: answer from the filings, with citations | `make rag-answer Q="..." T=NVDA` |
 | RAG step 8: score retrieval on the golden set | `make rag-eval` |
 | RAG step 8, part 2: answer the golden set and judge the answers | `make rag-eval-answers` |
+| Draft missing question parts in a golden set (local; review the diff) | `make rag-golden-parts` |
 | SQL prompt in the app database | `make psql` |
 
 ## Code style: simple and readable

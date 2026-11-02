@@ -122,6 +122,7 @@ contain. It's the most valuable eval asset and the most work.
 | **Relevance labels** for retrieval | hit@k, recall@k, MRR, nDCG | `evidence` phrases |
 | **Reference answer** or key facts | answer correctness, context recall | planned: `answer` |
 | Expected behaviour | refusals, tool choice | empty `evidence` = "the filing can't answer this" |
+| Question parts | completeness, partial refusals | `parts`: drafted by the splitter, reviewed, required for answer evals |
 | Metadata (source document, difficulty, type) | slicing results | planned: pin to the filing date |
 
 ### How to label relevance
@@ -356,10 +357,13 @@ question. Answer relevance is the one-part special case.
 
 **The number of parts is not fixed**, and a model can split the same question differently on
 different runs (two parts, then three). Completeness would then move while the answer stays
-the same: noise, not signal. So **offline, pin the parts in the golden set**, written by hand
-like the evidence; questions without listed parts count as one part. Use the model splitter
-only where no golden set exists: live traffic. (Temperature 0 helps where a model allows it;
-many reasoning models don't.)
+the same: noise, not signal. So **offline, pin the parts in the golden set**, for every
+question, one-part ones included, so a missing list is an error rather than a silent "one
+part". The pinned parts are drafted by the same model splitter used online, then **reviewed by
+a person and frozen**: offline gets the splitter's output with a human check, and every
+correction is a labelled example of the splitter going wrong. Online, where nobody has seen
+the question before, the splitter runs live; its run-to-run variation averages out over many
+questions. (Temperature 0 helps where a model allows it; many reasoning models don't.)
 
 ### Answer correctness (reference-based)
 

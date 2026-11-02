@@ -882,7 +882,7 @@ pipeline, so no judge sets up the task it then grades:
 | Pipeline | Round 1 (fast tier, blind) | Round 2 (strong tier) |
 | --- | --- | --- |
 | Faithfulness | `extract_claims()`: the claims in each code-numbered sentence, **without the passages** | `verify_claims()`: each claim against the passages |
-| Completeness and refusal | the parts of the question, **without the answer**: pinned in the golden set (`"parts": [...]`; none listed = one part), or `split_question()` for questions without one | `check_parts()`: each part answered, partly, ignored or "not in the filings" |
+| Completeness and refusal | the parts of the question, **without the answer**: from the golden set (`"parts": [...]`, required), or `split_question()` for live questions | `check_parts()`: each part answered, partly, ignored or "not in the filings" |
 
 - **Why blind preparation:** a judge that picks the claims while reading the passages can draw
   claim boundaries around a problem; parts chosen after reading the answer can be bent to fit
@@ -890,6 +890,19 @@ pipeline, so no judge sets up the task it then grades:
 - **Why pinned parts:** a question has 1 to n parts, and a model may split it into 2 on one run
   and 3 on the next, which would move completeness with no change in the answer. In the eval,
   the parts come from the golden set, so every run judges the same parts.
+- **Every golden question lists its parts**, one-part questions included; `rag eval-answers`
+  refuses to run if any is missing. A missing list would otherwise silently mean "one part",
+  and a multi-part question phrased without "and" would slip through. To add questions:
+
+  ```bash
+  make rag-golden-parts          # the same splitter drafts parts for questions without them
+  git diff                       # review: fix any part that's wrong, then commit
+  ```
+
+  It runs on your machine, not in Docker, because it edits the golden set in `src/`. So the
+  offline parts are the live splitter's output, checked by a person and frozen; every
+  correction you make in review is an example of the splitter being wrong, useful for
+  calibrating it (gap G19).
 - **Code checks the judges' bookkeeping:** every sentence, claim and part must come back; what
   a judge leaves out is reported ("a judge skipped") and an unverified claim counts as
   unsupported.

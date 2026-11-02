@@ -19,7 +19,7 @@ from sentinel.rag import generate as generate_module
 from sentinel.rag import judges as judges_module
 from sentinel.rag import rerank as rerank_module
 from sentinel.rag import store
-from sentinel.rag.evaluate import GOLDEN_DIR, Case, load_cases
+from sentinel.rag.evaluate import GOLDEN_DIR, Case, load_cases, save_cases
 from sentinel.rag.evaluate_answers import (
     AnswerResult,
     has_fact,
@@ -285,7 +285,8 @@ def test_golden_set_facts_and_complex_questions() -> None:
     assert all(case.evidence for case in with_facts)
     assert all(fact.strip() for case in with_facts for fact in case.facts)
     assert any(", and " in case.question and len(case.facts) == 2 for case in cases)
-    # Multi-part questions pin their parts, so completeness doesn't depend on a model's split.
+    # Every question pins its parts, so completeness doesn't depend on a model's split.
+    assert all(case.parts for case in cases)
     assert all(len(case.parts) >= 2 for case in cases if ", and " in case.question)
 
 
@@ -310,7 +311,8 @@ def test_eval_answers_command(
         '[{"question": "Does the H20 need an export license, and what is the forecast?",'
         ' "ticker": "NVDA", "evidence": ["H20 chip"], "facts": ["export license"],'
         ' "parts": ["Does the H20 need an export license", "what is the forecast?"]},'
-        ' {"question": "What will revenue be in 2030?", "ticker": "NVDA", "evidence": []}]'
+        ' {"question": "What will revenue be in 2030?", "ticker": "NVDA", "evidence": [],'
+        ' "parts": ["revenue in 2030"]}]'
     )
     monkeypatch.setattr(evaluate_module, "GOLDEN_DIR", tmp_path)
     monkeypatch.setenv("SENTINEL_DATABASE_URL", database_url())
@@ -338,3 +340,56 @@ def test_eval_answers_command(
     assert "correct refusals (no answer)   1/1  100%" in out
     assert "false refusals (has answer)    0/1  0%" in out
     assert "partial refusals               1" in out
+
+
+# --- golden parts: required for answer evals, drafted by the splitter --------------------------
+
+
+def test_save_cases_round_trips_and_keeps_the_file_readable(tmp_path: Any) -> None:
+    path = tmp_path / "set.json"
+    cases = [
+        Case("Q one?", "NVDA", ["e"], ["f"], ["part a", "part b"]),
+        Case("Q two?", "AMD", [], [], []),
+    ]
+    save_cases(path, cases)
+    assert load_cases(path) == cases
+    assert path.read_text().splitlines()[1] == '  {"question": "Q one?",'
+
+
+def test_eval_answers_refuses_questions_without_parts(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "set.json").write_text('[{"question": "Q?", "ticker": "NVDA", "evidence": ["e"]}]')
+    monkeypatch.setattr(evaluate_module, "GOLDEN_DIR", tmp_path)
+    assert main(["rag", "eval-answers", "set"]) == 1
+    err = capsys.readouterr().err
+    assert "1 questions in set have no parts" in err
+    assert "make rag-golden-parts GOLDEN=set" in err
+
+
+def test_golden_parts_drafts_only_the_missing_parts(
+    judges: RuleJudges,
+    tmp_path: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path = tmp_path / "set.json"
+    save_cases(
+        path,
+        [
+            Case("Revenue, and margin?", "NVDA", ["e"]),  # no parts: drafted
+            Case("Risks?", "NVDA", ["e"], [], ["the main risks"]),  # reviewed: kept as is
+        ],
+    )
+    monkeypatch.setattr(evaluate_module, "GOLDEN_DIR", tmp_path)
+
+    assert main(["rag", "golden-parts", "set"]) == 0
+    cases = load_cases(path)
+    assert cases[0].parts == ["Revenue", "margin?"]  # the fake splitter splits at ", and "
+    assert cases[1].parts == ["the main risks"]
+    assert [schema for _, schema, _ in judges.calls] == ["Parts"]  # one call, fast tier
+    assert judges.calls[0][0] == "fast"
+    assert "Review the diff" in capsys.readouterr().out
+
+    assert main(["rag", "golden-parts", "set"]) == 0  # second run: nothing left to draft
+    assert "Nothing to do" in capsys.readouterr().out
