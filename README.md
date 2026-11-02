@@ -201,7 +201,9 @@ present, faithfulness (claims extracted without the passages, then checked again
 completeness (the question split into parts without the answer, then each part checked),
 valid and relevant citations, and full or partial refusals. Specialized LLM judges, four calls
 per answer. Every golden question lists its parts; `make rag-golden-parts` drafts missing ones
-for you to review (it runs locally and edits the golden set).
+for you to review (it runs locally and edits the golden set). Each run is saved under
+`.data/evals/`; `make rag-crosscheck` re-scores it with a second judge (DeepEval) and lists the
+answers the two judges disagree on.
 
 ```bash
 make rag-eval-answers

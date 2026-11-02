@@ -33,6 +33,7 @@ dev = [
     "httpx>=0.28",
     "ruff>=0.14",
     "mypy>=1.18",
+    "deepeval>=4.3,<5",
 ]
 
 [build-system]
@@ -46,7 +47,8 @@ packages = ["src/sentinel"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-addopts = "-ra"
+# DeepEval installs a pytest plugin that starts its telemetry for every test run; we don't use it.
+addopts = "-ra -p no:deepeval"
 
 [tool.ruff]
 line-length = 100
