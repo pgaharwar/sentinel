@@ -806,6 +806,10 @@ Retrieval evaluation, in `src/sentinel/rag/evaluate.py`:
 make rag-eval          # 14 questions: about 280 reranker calls, roughly a minute, a few cents
 ```
 
+It first checks that every ticker in the golden set has chunks embedded with the configured
+model, and stops with "store them first" if not. Otherwise an empty table would produce 14 rows
+of `- - - -`, which reads like retrieval failing completely rather than a missing `rag-store`.
+
 ```text
 rank of the first passage with the evidence (- = not among the 20 candidates)
 vector  words  fused rerank grade  question

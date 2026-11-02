@@ -103,6 +103,21 @@ async def evaluate_case(
     return CaseResult(case, ranks, best_grade)
 
 
+async def missing_tickers(
+    conn: psycopg.AsyncConnection[Any], cases: list[Case], model: str
+) -> list[str]:
+    """Golden-set tickers with no chunks embedded by `model`. Evaluating them would only give
+    empty results, which look like retrieval failing rather than a missing `rag store`."""
+    wanted = sorted({case.ticker for case in cases})
+    try:
+        cur = await conn.execute("SELECT DISTINCT ticker FROM chunks WHERE model = %s", (model,))
+    except psycopg.errors.UndefinedTable:  # nothing has ever been stored
+        await conn.rollback()
+        return wanted
+    stored = {row[0] for row in await cur.fetchall()}
+    return [ticker for ticker in wanted if ticker not in stored]
+
+
 def hit_rate(results: list[CaseResult], stage: str, k: int = TOP) -> float:
     """Share of answerable questions with a relevant passage in the top k at this stage."""
     answerable = [r for r in results if r.case.evidence]

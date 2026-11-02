@@ -479,6 +479,9 @@ either; guardrails add latency and need to be cheap and reliable.
   questions. Keep held-out cases, and keep adding new ones from production.
 - **Look at the failures.** A "- - - -" row can be a retrieval miss *or* a broken evidence
   phrase; read the passage before trusting the number.
+- **Check the setup before scoring.** An eval run against missing or stale data produces
+  confident, wrong numbers. `make rag-eval` refuses to run when a golden-set ticker has no
+  chunks embedded with the configured model.
 - **Watch cost with quality.** A reranker that adds 2 points of hit@5 for 5x the tokens may not
   be worth it.
 

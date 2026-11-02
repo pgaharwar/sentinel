@@ -26,6 +26,7 @@ from sentinel.rag.evaluate import (
     is_relevant,
     load_cases,
     mean_reciprocal_rank,
+    missing_tickers,
 )
 from sentinel.rag.search import Hit
 from test_rag_rerank import JudgeModel
@@ -137,3 +138,41 @@ def test_eval_command(
     assert "(no answer in the filing)" in out
     assert "reranked   100%   1.00        100%" in out
     assert "best grade for questions the filing can't answer: 2" in out
+
+
+@needs_db
+async def test_missing_tickers_by_ticker_and_model(
+    corpus: psycopg.AsyncConnection[Any],  # noqa: F811
+) -> None:
+    cases = [H20, Case("q", "AMD", ["x"]), Case("q", "TSLA", ["x"])]
+    assert await missing_tickers(corpus, cases, "fake:hash") == ["TSLA"]
+    # Chunks embedded with another model can't be compared with this model's vectors.
+    assert await missing_tickers(corpus, cases, "openai:other") == ["AMD", "NVDA", "TSLA"]
+
+
+@needs_db
+async def test_missing_tickers_when_nothing_was_ever_stored(
+    conn: psycopg.AsyncConnection[Any],  # noqa: F811
+) -> None:
+    await conn.execute("DROP TABLE chunks")
+    await conn.commit()
+    assert await missing_tickers(conn, [H20], "fake:hash") == ["NVDA"]
+    await conn.execute("SELECT 1")  # the connection is still usable afterwards
+
+
+@needs_db
+def test_eval_command_stops_when_nothing_is_stored(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    async def setup() -> None:
+        async with await store.connect(database_url()) as connection:
+            await connection.execute("DROP TABLE IF EXISTS chunks")
+
+    asyncio.run(setup())  # a plain (not async) test, because the command runs its own loop
+    monkeypatch.setenv("SENTINEL_DATABASE_URL", database_url())
+    get_settings.cache_clear()
+    assert main(["rag", "eval", "nvda_10k"]) == 1
+    captured = capsys.readouterr()
+    assert "no chunks for NVDA embedded with fake:hash" in captured.err
+    assert "make rag-store T=NVDA" in captured.err
+    assert captured.out == ""  # no table of empty results

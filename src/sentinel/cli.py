@@ -442,16 +442,26 @@ async def _rag_eval(golden: str) -> int:
         print(f"Can't reach Postgres at {where}: is the stack up (`make up`)?", file=sys.stderr)
         return 1
 
-    answerable = sum(1 for case in cases if case.evidence)
-    print(f"golden set: {golden} ({len(cases)} questions, {answerable} with an answer)")
-    print(f"embedding:  {settings.embedding_model}   reranker: {settings.fast_model}\n")
-    print("rank of the first passage with the evidence (- = not among the 20 candidates)")
-    print(f"{'vector':>6} {'words':>6} {'fused':>6} {'rerank':>6} {'grade':>5}  question")
-
-    started = time.perf_counter()
-    results = []
     async with conn:
-        await rag_store.create_schema(conn)
+        # Without stored chunks every row would be "- - - -", which looks like retrieval
+        # failing, not like a missing setup step. Stop and say what to store.
+        missing = await rag_eval.missing_tickers(conn, cases, settings.embedding_model)
+        if missing:
+            print(
+                f"Nothing to evaluate: no chunks for {', '.join(missing)} embedded with "
+                f"{settings.embedding_model}. Store them first: make rag-store T={missing[0]}",
+                file=sys.stderr,
+            )
+            return 1
+
+        answerable = sum(1 for case in cases if case.evidence)
+        print(f"golden set: {golden} ({len(cases)} questions, {answerable} with an answer)")
+        print(f"embedding:  {settings.embedding_model}   reranker: {settings.fast_model}\n")
+        print("rank of the first passage with the evidence (- = not among the 20 candidates)")
+        print(f"{'vector':>6} {'words':>6} {'fused':>6} {'rerank':>6} {'grade':>5}  question")
+
+        started = time.perf_counter()
+        results = []
         for case in cases:  # one at a time: each already makes 20 reranker calls at once
             result = await rag_eval.evaluate_case(conn, case, settings)
             results.append(result)
