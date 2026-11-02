@@ -38,6 +38,7 @@ operations**.
 | G16 | quality | `rag/rerank.py` `parse_grade` | Structured output: a grade the code can't parse becomes 0 with a warning | Silent quality loss if the model's reply format changes | `with_structured_output`, plus a counter or alert on parse failures |
 | G17 | quality | `graphs/ask.py` `build_ask_graph` | A checkpointer: conversations aren't persisted | No memory across requests; a crashed run can't be resumed | A LangGraph Postgres checkpointer (Phase 4) |
 | G18 | operations | `scripts/init_env.py` | A secret manager: keys live in `.env` | Plain-text keys on disk; manual rotation | A secret manager in deployment (cloud secrets, Vault, Docker secrets) |
+| G19 | quality | `rag/judge.py` `judge_answer` | Judge calibration: its verdicts haven't been compared with human labels | Faithfulness and refusal scores may be too lenient or too strict, and we wouldn't know | Hand-label 30+ answers, measure agreement (Cohen's kappa), adjust the prompt or model; cross-check with RAGAS |
 
 ## Already production-grade
 
