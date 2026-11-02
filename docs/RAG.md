@@ -787,15 +787,27 @@ Retrieval evaluation, in `src/sentinel/rag/evaluate.py`:
 - **The questions are reworded**, not copied from the filing ("What import duty applies to
   H200 chips..." for "a 25% tariff upon importation"), so they test meaning, not just
   matching words.
-- **`evaluate_case()`** runs search and reranks *all* 20 candidates, then records the rank of
-  the first relevant passage in each list: vector, keyword, fused and reranked.
-- **The metrics**, over the questions that have an answer:
-  - **hit@5:** the share with a relevant passage in the top 5, which is what the answer model
-    reads;
-  - **MRR** (mean reciprocal rank): the average of 1/rank (1 for first place, 0.5 for second, 0
-    if missing), which rewards putting the answer *first*;
-  - **found in 20:** whether search returned it among the candidates at all. This is the
-    reranker's ceiling: it can reorder candidates, never add one.
+- **`evaluate_case()`** runs search and reranks *all* 20 candidates, then marks which passages
+  are relevant in each list: vector, keyword, fused and reranked.
+- **`relevant_chunk_ids()`** finds every stored chunk containing the evidence (`rel` in the
+  output), ranked or not. The H20 revenue sentence is in three sections, so its `rel` is 3.
+  Recall and nDCG need this total; hit@5 and MRR don't.
+- **The metrics** (formulas and worked examples in [`EVALS.md`](EVALS.md#5-retrieval-metrics)):
+  - **hit@5:** the share of questions with a relevant passage in the top 5, which is what the
+    answer model reads;
+  - **MRR** (mean reciprocal rank): the average of 1/rank of the first relevant passage (1 for
+    first place, 0.5 for second, 0 if missing), which rewards putting the answer *first*;
+  - **recall@5:** the share of *all* relevant passages that made the top 5;
+  - **precision@5:** the share of the top 5 that is relevant. With only one relevant passage
+    the best possible is 20%, so read it next to `rel`;
+  - **nDCG@5:** every relevant passage counts, each discounted by its rank (1 / log2(rank + 1)),
+    divided by the score of the best possible order;
+  - **found in 20:** whether search returned a relevant passage among the candidates at all.
+    This is the reranker's ceiling: it can reorder candidates, never add one.
+- **Which questions are scored:** those with evidence that at least one stored chunk contains.
+  If no stored chunk contains a question's evidence, no search could ever find it: the phrase
+  is wrong or the filing changed. Such a row is flagged `(! evidence is in no stored chunk)` and
+  left out of the averages instead of counting as a retrieval miss.
 - **Questions with no answer** report the reranker's best grade. A low best grade (5 or less)
   means the pipeline correctly found nothing; a 10 would mean it "found" an answer that isn't
   there.
@@ -811,12 +823,14 @@ model, and stops with "store them first" if not. Otherwise an empty table would 
 of `- - - -`, which reads like retrieval failing completely rather than a missing `rag-store`.
 
 ```text
-rank of the first passage with the evidence (- = not among the 20 candidates)
-vector  words  fused rerank grade  question
-    #?     #?     #?     #?     ?  How much revenue did NVIDIA make from H20 under the export...
-    #?      -     #?     #?     ?  What import duty applies to H200 chips shipped to China...
-...      (- means not among the 20 candidates)
-stage     hit@5    MRR  found in 20
+rank of the first passage with the evidence (- = not among the 20 candidates);
+rel = stored chunks that contain the evidence
+vector  words  fused rerank grade rel  question
+    #?     #?     #?     #?     ?   ?  How much revenue did NVIDIA make from H20 under the export...
+    #?      -     #?     #?     ?   ?  What import duty applies to H200 chips shipped to China...
+...
+scored over ? questions (with evidence in a stored chunk)
+stage     hit@5    MRR  recall@5  prec@5  nDCG@5  found in 20
 vector      ...
 keyword     ...
 fused       ...
@@ -825,7 +839,10 @@ reranked    ...
 
 The layout only: your run fills in the real ranks and scores. How to read it:
 
-- **reranked vs fused**, in hit@5 and MRR: what the reranker buys for its 20 calls per question.
+- **reranked vs fused**, in hit@5, MRR and nDCG: what the reranker buys for its 20 calls per
+  question. nDCG separates "one copy first" from "all copies near the top".
+- **recall@5 below hit@5:** the answer was found, but its other copies (`rel` > 1) weren't; that
+  matters for questions whose answer needs several passages.
 - **found in 20** below 100%: answers lost before reranking. Raise `CANDIDATES` or improve search.
 - **vector vs keyword:** which questions each one finds alone; fused should be at least as good
   as the better of the two.
@@ -844,8 +861,8 @@ some that the filing can't answer.
 - **Labelled chunks or sections** instead of phrases: more precise, but tied to one chunking.
 - **Model-generated golden sets:** have a model write questions from random chunks. Fast and
   large, but the questions tend to copy the chunk's wording, which flatters keyword search.
-- **nDCG / recall@k with several relevant passages per question:** finer-grained when many
-  passages are partly relevant.
+- **Graded relevance:** label passages 2 / 1 / 0 (answers, related, unrelated) instead of yes /
+  no, so nDCG can also reward "related" passages; more labelling work.
 
 ## Glossary
 

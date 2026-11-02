@@ -188,7 +188,8 @@ make rag-answer Q="How much revenue did NVIDIA make from H20?" T=NVDA
 
 **Step 8, evaluate:** run a golden set of 14 questions about NVIDIA's 10-K, each with a phrase
 the answering passage must contain, and report for vector, keyword, fused and reranked results
-where the answer ranked, hit@5, MRR and whether search found it among the 20 candidates.
+where the answer ranked, hit@5, MRR, recall@5, precision@5, nDCG@5 and whether search found it
+among the 20 candidates.
 
 ```bash
 make rag-eval      # needs NVDA's 10-K stored; about 280 reranker calls
