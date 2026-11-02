@@ -45,7 +45,7 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -66,6 +66,7 @@ class Case:
     question: str
     ticker: str
     evidence: list[str]  # phrases an answering passage contains; empty = no answer in the filing
+    facts: list[str] = field(default_factory=list)  # key facts a correct answer states (part 2)
 
 
 @dataclass
@@ -82,9 +83,11 @@ class CaseResult:
 
 
 def load_cases(path: Path) -> list[Case]:
-    """Read a golden set: a JSON list of {"question", "ticker", "evidence": [...]}."""
+    """Read a golden set: a JSON list of {"question", "ticker", "evidence": [...], "facts"?}."""
     rows = json.loads(path.read_text(encoding="utf-8"))
-    return [Case(row["question"], row["ticker"], row["evidence"]) for row in rows]
+    return [
+        Case(row["question"], row["ticker"], row["evidence"], row.get("facts", [])) for row in rows
+    ]
 
 
 def is_relevant(text: str, case: Case) -> bool:

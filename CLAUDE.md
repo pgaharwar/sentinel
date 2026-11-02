@@ -55,6 +55,7 @@ Every change should make the concepts easier to follow, not harder.
 | RAG step 6: rerank the search results with the model | `make rag-rerank Q="..." T=NVDA` |
 | RAG step 7: answer from the filings, with citations | `make rag-answer Q="..." T=NVDA` |
 | RAG step 8: score retrieval on the golden set | `make rag-eval` |
+| RAG step 8, part 2: answer the golden set and judge the answers | `make rag-eval-answers` |
 | SQL prompt in the app database | `make psql` |
 
 ## Code style: simple and readable
@@ -112,7 +113,8 @@ src/sentinel/
   data/              data sources: http.py (retries, cache), edgar.py, finnhub.py, companies.py
   tools.py           agent tools (return JSON or "Error: ..." text, never raise)
   rag/               RAG pipeline, one module per step (load, split, embed, store, search, rerank,
-                     retrieve = search + rerank, generate, evaluate; golden/ question sets)
+                     retrieve = search + rerank, generate, evaluate, judge,
+                     evaluate_answers; golden/ question sets)
   graphs/            LangGraph graphs (state.py holds state + RunContext; ask.py is the agent)
   api/               FastAPI app, routes, schemas
   cli.py             `sentinel config`, `sentinel smoke`, `sentinel rag ...`

@@ -97,7 +97,8 @@ cases; the offline eval stops them from coming back.
 | Unit and DB tests (fake models) | correctness of code | code | built (`make check`, CI) |
 | `make smoke` | smoke test, end-to-end | none (you read it) | built |
 | `make rag-eval`: hit@5, MRR, recall@5, precision@5, nDCG@5, found-in-20 per stage | offline, retrieval, reference-based | code (evidence phrases) | built |
-| Answer quality: faithfulness, relevance, correctness, citations, refusals | offline, end-to-end | code + LLM judge | next |
+| `make rag-eval-answers`: key facts, faithfulness, relevance, citations, refusals | offline, end-to-end | code + LLM judge (strong tier) | built (judge not yet calibrated: gap G19) |
+| RAGAS cross-check: a second judge on the same answers, with agreement | offline, end-to-end | framework | next |
 | Agent: right tools, rounds, errors | offline, end-to-end | code | planned |
 | Per-request scores (citations, faithfulness on a sample, cost, latency) | online, reference-free | code + LLM judge | planned |
 | Self-correction in the request (rewrite and re-search on weak retrieval; regenerate on unsupported claims) | in the request, reference-free | code + LLM judge | planned |
@@ -611,9 +612,10 @@ Built by hand first (to learn what the numbers mean), one small PR at a time:
 1. ~~**Retrieval, more metrics**~~ (built): recall@5, precision@5 and nDCG@5 in `make rag-eval`,
    with every stored chunk containing the evidence counted as relevant, and questions whose
    evidence is in no stored chunk flagged instead of scored.
-2. **Answer quality** (offline, code + judge): golden cases gain a reference answer; for each,
-   run `rag answer` and score faithfulness (claim-level judge), answer relevance, correctness,
-   citation validity and refusals on the unanswerable cases. `make rag-eval-answers`.
+2. ~~**Answer quality**~~ (built): `make rag-eval-answers` runs `retrieve()` and `generate()` on
+   each golden question; code checks key facts and citations; one strong-tier judge call
+   returns claims per numbered sentence (faithfulness), relevance and refusal. Next: a RAGAS
+   cross-check on the same answers, and hand labels to calibrate the judge (gap G19).
 3. **Agent trajectories** (offline, code): cases gain expected tools; run the agent and score
    tool selection, rounds, errors and cost.
 4. **Per-request evals** (online): free checks on every request (citations, tool errors,
