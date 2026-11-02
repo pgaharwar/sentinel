@@ -131,7 +131,7 @@ async def search_filings(
         settings = get_settings()
         symbol = normalize_ticker(ticker) if ticker else None
         try:
-            # One short-lived connection per search; a pool can come with more traffic.
+            # GAP G1: one short-lived connection per search, no pool (docs/GAPS.md).
             async with await store.connect(settings.database_url) as conn:
                 passages = await retrieve(conn, question, settings, symbol, form)
         except psycopg.OperationalError as exc:
@@ -139,6 +139,7 @@ async def search_filings(
         if not passages:
             where = f"{symbol}'s " if symbol else ""
             raise DataSourceError(f"no passages found: {where}filings may not be indexed yet")
+        # GAP G5: passages go to the model as plain text, not marked as untrusted data.
         return [
             {"source": source_label(p), "url": p.url, "relevance": p.score, "text": p.text}
             for p in passages

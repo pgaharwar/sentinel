@@ -79,6 +79,7 @@ def new_trace_handler(settings: Settings) -> Any | None:
     return CallbackHandler()
 
 
+# GAP G15: traces only; no online eval scores, metrics or alerts yet (docs/GAPS.md).
 def run_config(
     settings: Settings,
     *,

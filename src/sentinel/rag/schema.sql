@@ -2,6 +2,8 @@
 -- the text, its metadata (for filtering and citing), its vector (for meaning) and a
 -- full-text index (for exact words). Safe to run again: everything is "IF NOT EXISTS".
 
+-- GAP G7: no migrations; changing this file means dropping the table (docs/GAPS.md).
+
 CREATE EXTENSION IF NOT EXISTS vector;
 
 CREATE TABLE IF NOT EXISTS chunks (

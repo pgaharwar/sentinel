@@ -12,4 +12,6 @@
 
 Each step can be run on its own from the command line (`sentinel rag ...`) and writes output
 you can open, so you can see what every stage does to the data.
+
+GAP G8: indexing runs only when someone runs these commands; no scheduled ingestion.
 """
