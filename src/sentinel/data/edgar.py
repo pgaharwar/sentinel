@@ -30,6 +30,7 @@ API = "https://data.sec.gov"
 ARCHIVES = "https://www.sec.gov/Archives/edgar/data"
 TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 
+# GAP G11: per-process limiter; several workers together would exceed the SEC limit.
 rate_limit = MinInterval(0.12)  # SEC allows 10 requests a second; stay a little under
 cache = TTLCache()
 FACTS_TTL_S = 6 * 3600  # new filings arrive a few times a quarter

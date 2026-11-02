@@ -6,6 +6,8 @@ and SENTINEL_DATABASE_URL match). Refuses to overwrite an existing .env unless -
 Standard library only, so it runs before `uv sync`.
 """
 
+# GAP G18: secrets live in .env; a deployment should use a secret manager (docs/GAPS.md).
+
 from __future__ import annotations
 
 import argparse

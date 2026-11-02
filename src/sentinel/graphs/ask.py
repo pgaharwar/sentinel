@@ -91,6 +91,7 @@ async def agent(state: AskState, runtime: Runtime[RunContext]) -> dict[str, Any]
 
     # Tools stay bound on the last round too: providers reject a history that contains tool
     # calls when no tools are defined. tool_choice "none" stops new calls instead.
+    # GAP G4: tool rounds are the only cost bound; there is no per-request token budget.
     if tool_rounds(state["messages"]) < settings.max_tool_rounds:
         model_with_tools = model.bind_tools(TOOLS)
     else:
@@ -110,4 +111,5 @@ def build_ask_graph() -> CompiledStateGraph[AskState, RunContext, AskState, AskS
     builder.add_edge(START, "agent")
     builder.add_conditional_edges("agent", tools_condition)  # -> "tools" or END
     builder.add_edge("tools", "agent")
+    # GAP G17: no checkpointer, so conversations aren't persisted (docs/GAPS.md).
     return builder.compile(name="ask")

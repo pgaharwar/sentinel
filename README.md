@@ -115,7 +115,8 @@ For a step-by-step walkthrough of one request (dependency injection, the graph's
 edges, how the model picks tools, why tool rounds are capped), see
 [`docs/HOW_ASK_WORKS.md`](docs/HOW_ASK_WORKS.md). For LangChain itself (messages, chat models,
 tools, runnables, callbacks, streaming, `create_agent`, and where Sentinel uses each), see the
-tutorial in [`docs/LANGCHAIN.md`](docs/LANGCHAIN.md).
+tutorial in [`docs/LANGCHAIN.md`](docs/LANGCHAIN.md). What isn't production-hardened yet, on purpose,
+is listed in [`docs/GAPS.md`](docs/GAPS.md), with a `GAP Gn` comment at each spot in the code.
 
 ## RAG over filings (Phase 3, in progress)
 

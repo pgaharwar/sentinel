@@ -9,6 +9,7 @@ name: sentinel
 
 services:
   # ------------------------------------------------------------------ Sentinel
+  # GAP G13: one container started by hand; no production deployment (docs/GAPS.md).
   app:
     build: .
     env_file: .env
@@ -27,6 +28,7 @@ services:
         condition: service_started
     restart: unless-stopped
 
+  # GAP G10: no backups or replicas for this database (docs/GAPS.md).
   db:
     image: pgvector/pgvector:pg17
     environment:

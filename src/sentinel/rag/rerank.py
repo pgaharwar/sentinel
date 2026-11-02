@@ -59,6 +59,7 @@ async def rerank(question: str, hits: list[Hit], settings: Settings, top: int = 
     if not hits:
         return []
     model = get_chat_model(Tier.FAST, settings=settings)
+    # GAP G3: all candidates at once, with no shared limit on concurrent model calls.
     grades = await asyncio.gather(*(grade_passage(model, question, hit) for hit in hits))
 
     # sorted() is stable: hits with the same grade keep their search order, the best tie-breaker
@@ -79,6 +80,7 @@ async def grade_passage(model: BaseChatModel, question: str, hit: Hit) -> int:
 def parse_grade(reply: str, chunk_id: str = "") -> int:
     """The first whole number in the reply, at most 10. A reply without one grades 0, so a
     confused answer pushes the passage down instead of failing the whole search."""
+    # GAP G16: free-text parsing; structured output would remove this failure mode.
     match = re.search(r"\d+", reply)
     if match is None:
         log.warning("reranker gave no grade for %s: %r", chunk_id, reply[:80])

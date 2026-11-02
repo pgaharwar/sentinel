@@ -55,6 +55,7 @@ from sentinel.config import Settings
 from sentinel.rag.rerank import CANDIDATES, rerank
 from sentinel.rag.search import search
 
+# GAP G14: evals run by hand (`make rag-eval`); no eval gate in CI or on a schedule.
 GOLDEN_DIR = Path(__file__).parent / "golden"
 STAGES = ("vector", "keyword", "fused", "reranked")
 TOP = 5  # what the answer model reads: hit@5

@@ -86,6 +86,7 @@ async def find_filing(company: Company, form: str, settings: Settings) -> dict[s
     raise DataSourceError(f"No original {form} found for {company.ticker}, only amendments")
 
 
+# GAP G9: raw filings are cached on local disk, not in shared object storage.
 async def download_once(company: Company, filing: dict[str, Any], settings: Settings) -> str:
     """The filing's HTML, downloaded once and kept in `.data/raw/`.
 
