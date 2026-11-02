@@ -15,8 +15,10 @@ boundaries around a problem, merging an unsupported detail into a supported clai
 **Completeness: does the answer handle every part of the question?**
 
 1. `split_question()` (fast tier) breaks the question into the parts a full answer must cover,
-   **without seeing the answer**. "What did the restrictions cost, and how much did the licenses
-   bring in?" has two parts; a simple question has one.
+   **without seeing the answer**. "What did the restrictions cost, and how much did the
+   licenses bring in?" has two parts; a simple question has one. A model can split the same
+   question differently on different runs (2 parts, then 3), so a golden set **pins** the
+   parts instead, written by hand; the splitter is for questions without one (live traffic).
 2. `check_parts()` (strong tier) says, for each part, whether the answer answers it, answers it
    partly, ignores it, or says the filings don't contain it. That gives **completeness** and
    **refusal** (all parts "not in the filings"), and shows a *partial* refusal for questions
@@ -100,8 +102,10 @@ class Verification(BaseModel):
 
 PARTS_PROMPT = """Split a question about a company into the parts a complete answer must cover.
 
-A simple question is one part. "What did X cost, and how much did Y bring in?" is two. Keep \
-each part short and specific; don't add parts the question doesn't ask for."""
+A part is a separate piece of information the user asks for. A simple question is one part, \
+even if it is long. "What did X cost, and how much did Y bring in?" is two. Don't split one \
+request into details (a figure and its period are one part), and don't add parts the question \
+doesn't ask for. Keep each part short and specific."""
 
 
 class Parts(BaseModel):
@@ -177,28 +181,37 @@ class AnswerJudgment:
 
 
 async def judge_answer(
-    question: str, passages: list[Hit], answer: str, settings: Settings
+    question: str,
+    passages: list[Hit],
+    answer: str,
+    settings: Settings,
+    parts: list[str] | None = None,
 ) -> AnswerJudgment:
-    """Both pipelines, two rounds of two parallel calls; see the module docstring."""
+    """Both pipelines, two rounds of parallel calls; see the module docstring.
+
+    `parts` pins the question's parts (a golden set does, so runs stay comparable); without it,
+    `split_question()` decides them, as it must for live questions."""
     sentences = split_sentences(answer)
-    claims_by_sentence, parts = await asyncio.gather(
-        extract_claims(sentences, settings), split_question(question, settings)
+    claims_by_sentence, question_parts = await asyncio.gather(
+        extract_claims(sentences, settings), _given_or_split(parts, question, settings)
     )
     claims = [(n, text) for n, texts in claims_by_sentence.items() for text in texts]
     verdicts, statuses = await asyncio.gather(
         verify_claims([text for _, text in claims], passages, settings),
-        check_parts(question, parts, answer, settings),
+        check_parts(question, question_parts, answer, settings),
     )
 
     skipped = [f"sentence {n}" for n in range(1, len(sentences) + 1) if n not in claims_by_sentence]
     skipped += [f"claim {n}" for n in range(1, len(claims) + 1) if n not in verdicts]
-    skipped += [f"part {n}" for n in range(1, len(parts) + 1) if n not in statuses]
+    skipped += [f"part {n}" for n in range(1, len(question_parts) + 1) if n not in statuses]
     checked = [
         CheckedClaim(sentence, text, *verdicts.get(n, (False, None)))
         for n, (sentence, text) in enumerate(claims, start=1)
     ]
-    part_statuses = [statuses.get(n, PartStatus.IGNORED) for n in range(1, len(parts) + 1)]
-    return AnswerJudgment(checked, parts, part_statuses, skipped)
+    statuses_in_order = [
+        statuses.get(n, PartStatus.IGNORED) for n in range(1, len(question_parts) + 1)
+    ]
+    return AnswerJudgment(checked, question_parts, statuses_in_order, skipped)
 
 
 async def extract_claims(sentences: list[str], settings: Settings) -> dict[int, list[str]]:
@@ -223,6 +236,10 @@ async def verify_claims(
     prompt = f"Passages:\n\n{format_passages(passages) or '(none)'}\n\nClaims:\n{numbered}"
     result = await _ask(Tier.STRONG, Verification, VERIFY_PROMPT, prompt, settings)
     return {v.claim: (v.supported, v.passage) for v in result.verdicts}
+
+
+async def _given_or_split(parts: list[str] | None, question: str, settings: Settings) -> list[str]:
+    return parts if parts else await split_question(question, settings)
 
 
 async def split_question(question: str, settings: Settings) -> list[str]:

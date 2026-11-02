@@ -189,6 +189,20 @@ async def test_each_judge_sees_only_what_it_needs(judges: RuleJudges) -> None:
     assert verdict.skipped == []
 
 
+async def test_pinned_parts_skip_the_splitter(judges: RuleJudges) -> None:
+    pinned = ["H20 revenue", "the forecast"]
+    verdict = await judge_answer(
+        "How much H20 revenue, and what is the forecast, and why?",
+        [passage("x")],
+        "About $60 million [1]. The filings don't say about a forecast.",
+        SETTINGS,
+        parts=pinned,
+    )
+    assert "Parts" not in [schema for _, schema, _ in judges.calls]
+    assert verdict.parts == pinned  # not the 3 parts the splitter would have found
+    assert verdict.statuses == [PartStatus.ANSWERED, PartStatus.NOT_IN_FILINGS]
+
+
 async def test_what_a_judge_skips_is_reported_and_not_counted_as_supported(
     judges: RuleJudges,
 ) -> None:
@@ -271,6 +285,8 @@ def test_golden_set_facts_and_complex_questions() -> None:
     assert all(case.evidence for case in with_facts)
     assert all(fact.strip() for case in with_facts for fact in case.facts)
     assert any(", and " in case.question and len(case.facts) == 2 for case in cases)
+    # Multi-part questions pin their parts, so completeness doesn't depend on a model's split.
+    assert all(len(case.parts) >= 2 for case in cases if ", and " in case.question)
 
 
 # --- the whole command, against a real Postgres -----------------------------------------------
@@ -292,7 +308,8 @@ def test_eval_answers_command(
     asyncio.run(setup())
     (tmp_path / "tiny.json").write_text(
         '[{"question": "Does the H20 need an export license, and what is the forecast?",'
-        ' "ticker": "NVDA", "evidence": ["H20 chip"], "facts": ["export license"]},'
+        ' "ticker": "NVDA", "evidence": ["H20 chip"], "facts": ["export license"],'
+        ' "parts": ["Does the H20 need an export license", "what is the forecast?"]},'
         ' {"question": "What will revenue be in 2030?", "ticker": "NVDA", "evidence": []}]'
     )
     monkeypatch.setattr(evaluate_module, "GOLDEN_DIR", tmp_path)

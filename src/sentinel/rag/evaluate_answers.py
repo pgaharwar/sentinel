@@ -86,7 +86,10 @@ async def evaluate_answer(
     started = time.perf_counter()
     passages = await retrieve(conn, case.question, settings, case.ticker)
     answer = await generate(case.question, passages, settings)
-    judgment = await judge_answer(case.question, passages, answer.text, settings)
+    # The golden set pins the parts (one part: the whole question, unless listed), so the same
+    # question is always judged against the same parts and runs stay comparable.
+    parts = case.parts or [case.question]
+    judgment = await judge_answer(case.question, passages, answer.text, settings, parts)
     return AnswerResult(
         case=case,
         answer=answer.text,

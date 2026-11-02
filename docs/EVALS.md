@@ -354,6 +354,13 @@ It also gives **partial refusals**: for a question the documents can only half a
 right answer covers one part and says the other isn't there. Sentinel's golden set has such a
 question. Answer relevance is the one-part special case.
 
+**The number of parts is not fixed**, and a model can split the same question differently on
+different runs (two parts, then three). Completeness would then move while the answer stays
+the same: noise, not signal. So **offline, pin the parts in the golden set**, written by hand
+like the evidence; questions without listed parts count as one part. Use the model splitter
+only where no golden set exists: live traffic. (Temperature 0 helps where a model allows it;
+many reasoning models don't.)
+
 ### Answer correctness (reference-based)
 
 Does the answer match the **reference answer**? Usually a judge compares key facts: the share of
