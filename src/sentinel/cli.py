@@ -15,6 +15,7 @@ sections), prints what it found and saves the result under ``.data/filings/``.
 ``sentinel rag answer "question"`` runs step 7: retrieve the best passages and answer from them.
 ``sentinel rag eval`` runs step 8: the golden questions through search and rerank, scored.
 ``sentinel rag eval-answers`` runs the whole pipeline on them and scores the answers (LLM judges).
+``sentinel rag golden-parts`` drafts the missing question parts in a golden set, for review.
 Quotes around the question are optional: ``sentinel rag search export controls`` works too.
 """
 
@@ -51,6 +52,7 @@ from sentinel.rag import embed as rag_embed
 from sentinel.rag import evaluate as rag_eval
 from sentinel.rag import evaluate_answers as rag_eval_answers
 from sentinel.rag import generate as rag_generate
+from sentinel.rag import judges as rag_judges
 from sentinel.rag import load as rag_load
 from sentinel.rag import rerank as rag_rerank
 from sentinel.rag import retrieve as rag_retrieve
@@ -515,6 +517,15 @@ async def _rag_eval_answers(golden: str) -> int:
         print(f"No golden set {golden!r}. Available: {names}", file=sys.stderr)
         return 1
     cases = rag_eval.load_cases(path)
+    no_parts = [case for case in cases if not case.parts]
+    if no_parts:
+        print(
+            f"{len(no_parts)} questions in {golden} have no parts, e.g. "
+            f"{no_parts[0].question!r}. Draft them with `make rag-golden-parts GOLDEN={golden}`, "
+            "review the diff, then run this again.",
+            file=sys.stderr,
+        )
+        return 1
     try:
         conn = await rag_store.connect(settings.database_url)
     except psycopg.OperationalError:
@@ -551,6 +562,31 @@ async def _rag_eval_answers(golden: str) -> int:
     seconds = time.perf_counter() - started
     _print_answer_summary(results)
     print(f"{len(cases)} questions in {seconds:.0f} s")
+    return 0
+
+
+async def _rag_golden_parts(golden: str) -> int:
+    """Draft the parts of every golden question that has none, and write them into the file."""
+    settings = get_settings()
+    path = rag_eval.GOLDEN_DIR / f"{golden}.json"
+    if not path.exists():
+        names = ", ".join(sorted(p.stem for p in rag_eval.GOLDEN_DIR.glob("*.json")))
+        print(f"No golden set {golden!r}. Available: {names}", file=sys.stderr)
+        return 1
+    cases = rag_eval.load_cases(path)
+    todo = [case for case in cases if not case.parts]
+    if not todo:
+        print(f"Every question in {golden} already has parts. Nothing to do.")
+        return 0
+
+    print(f"Drafting parts for {len(todo)} of {len(cases)} questions with {settings.fast_model}:\n")
+    for case in todo:  # one at a time: a handful of small calls, and readable output
+        case.parts = await rag_judges.split_question(case.question, settings)
+        print(f"  {case.question}")
+        for part in case.parts:
+            print(f"    - {part}")
+    rag_eval.save_cases(path, cases)
+    print(f"\nWritten to {path}. Review the diff (git diff), fix any part that's wrong, commit.")
     return 0
 
 
@@ -690,6 +726,10 @@ def main(argv: list[str] | None = None) -> int:
         "eval-answers", help="step 8, part 2: run the pipeline on a golden set and judge answers"
     )
     eval_answers.add_argument("golden", nargs="?", default="nvda_10k", help="golden set name")
+    golden_parts = rag_steps.add_parser(
+        "golden-parts", help="draft missing question parts in a golden set, for review"
+    )
+    golden_parts.add_argument("golden", nargs="?", default="nvda_10k", help="golden set name")
     args = parser.parse_args(argv)
     # A question can arrive as several words: typed without quotes, or split at the spaces by
     # an IDE run configuration. Either way it's one question.
@@ -720,6 +760,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_rag_eval(args.golden))
     if args.command == "rag" and args.step == "eval-answers":
         return asyncio.run(_rag_eval_answers(args.golden))
+    if args.command == "rag" and args.step == "golden-parts":
+        return asyncio.run(_rag_golden_parts(args.golden))
     return asyncio.run(_smoke(Tier(args.tier), args.effort, args.question))
 
 

@@ -67,7 +67,7 @@ class Case:
     ticker: str
     evidence: list[str]  # phrases an answering passage contains; empty = no answer in the filing
     facts: list[str] = field(default_factory=list)  # key facts a correct answer states (part 2)
-    parts: list[str] = field(default_factory=list)  # parts a full answer covers; none = one part
+    parts: list[str] = field(default_factory=list)  # parts a full answer covers (part 2)
 
 
 @dataclass
@@ -84,7 +84,8 @@ class CaseResult:
 
 
 def load_cases(path: Path) -> list[Case]:
-    """Read a golden set: a JSON list of {"question", "ticker", "evidence", "facts"?, "parts"?}."""
+    """Read a golden set: a JSON list of {"question", "ticker", "evidence", "facts"?, "parts"}.
+    `parts` is required by the answer eval, not here: `golden-parts` loads sets without it."""
     rows = json.loads(path.read_text(encoding="utf-8"))
     return [
         Case(
@@ -96,6 +97,24 @@ def load_cases(path: Path) -> list[Case]:
         )
         for row in rows
     ]
+
+
+def save_cases(path: Path, cases: list[Case]) -> None:
+    """Write a golden set back, one case per few lines, so diffs stay easy to review."""
+    blocks = []
+    for case in cases:
+        lines = [
+            f'  {{"question": {json.dumps(case.question)},',
+            f'   "ticker": {json.dumps(case.ticker)}, "evidence": {json.dumps(case.evidence)}',
+        ]
+        if case.facts:
+            lines[-1] += ","
+            lines.append(f'   "facts": {json.dumps(case.facts)}')
+        if case.parts:
+            lines[-1] += ","
+            lines.append(f'   "parts": {json.dumps(case.parts)}')
+        blocks.append("\n".join(lines) + "}")
+    path.write_text("[\n" + ",\n".join(blocks) + "\n]\n", encoding="utf-8")
 
 
 def is_relevant(text: str, case: Case) -> bool:

@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup env up down logs ps check lint fmt typecheck test smoke config rag-load rag-split rag-embed rag-similar rag-store rag-db rag-search rag-rerank rag-answer rag-eval rag-eval-answers psql
+.PHONY: help setup env up down logs ps check lint fmt typecheck test smoke config rag-load rag-split rag-embed rag-similar rag-store rag-db rag-search rag-rerank rag-answer rag-eval rag-eval-answers rag-golden-parts psql
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -81,3 +81,7 @@ rag-eval: ## RAG step 8: score search and rerank on a golden set, e.g. make rag-
 
 rag-eval-answers: ## RAG step 8, part 2: answer the golden set and judge the answers (strong tier)
 	docker compose exec app sentinel rag eval-answers $(or $(GOLDEN),nvda_10k)
+
+# Runs on your machine, not in Docker: it edits the golden set in src/ for you to review.
+rag-golden-parts: ## Draft missing question parts in a golden set (review the git diff after)
+	uv run sentinel rag golden-parts $(or $(GOLDEN),nvda_10k)

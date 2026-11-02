@@ -200,7 +200,8 @@ make rag-eval      # needs NVDA's 10-K stored; about 280 reranker calls
 present, faithfulness (claims extracted without the passages, then checked against them),
 completeness (the question split into parts without the answer, then each part checked),
 valid and relevant citations, and full or partial refusals. Specialized LLM judges, four calls
-per answer.
+per answer. Every golden question lists its parts; `make rag-golden-parts` drafts missing ones
+for you to review (it runs locally and edits the golden set).
 
 ```bash
 make rag-eval-answers
