@@ -15,7 +15,7 @@ the agent around it, and the system in production.
 7. [Agent metrics](#7-agent-metrics)
 8. [Operational metrics](#8-operational-metrics)
 9. [LLM as judge](#9-llm-as-judge)
-10. [Online evals: per request, in production](#10-online-evals-per-request-in-production)
+10. [Per-request evals: measure, block or correct](#10-per-request-evals-measure-block-or-correct)
 11. [Reading results without fooling yourself](#11-reading-results-without-fooling-yourself)
 12. [Frameworks](#12-frameworks)
 13. [Sentinel's eval roadmap](#13-sentinels-eval-roadmap)
@@ -100,6 +100,7 @@ cases; the offline eval stops them from coming back.
 | Answer quality: faithfulness, relevance, correctness, citations, refusals | offline, end-to-end | code + LLM judge | next |
 | Agent: right tools, rounds, errors | offline, end-to-end | code | planned |
 | Per-request scores (citations, faithfulness on a sample, cost, latency) | online, reference-free | code + LLM judge | planned |
+| Self-correction in the request (rewrite and re-search on weak retrieval; regenerate on unsupported claims) | in the request, reference-free | code + LLM judge | planned |
 | Human review and user feedback | online | humans | planned |
 
 The order is deliberate: retrieval first (an answer can't be better than its passages), then
@@ -289,11 +290,32 @@ work offline *and* per request.
 
 ### Faithfulness (groundedness)
 
-Is every claim in the answer **supported by the passages**? The usual method:
+Is every claim in the answer **supported by the passages**? The method:
 
-1. A model splits the answer into atomic claims.
-2. For each claim, a model judges whether the passages support it (yes / no).
+1. Split the answer into atomic claims (one fact each).
+2. For each claim, judge whether the passages support it (yes / no).
 3. Faithfulness = supported claims / all claims.
+
+Checking claim by claim, instead of asking "is this answer faithful?", matters: a judge asked
+for one overall verdict tends to pass answers that are *mostly* right, while claim-level checks
+catch the one overstated sentence and show which one it was.
+
+**One call or two.** Both steps can run in **one judge call**: give it the passages and the
+answer, and ask for structured output, a list of `{claim, supported, passage}`. Frameworks such
+as RAGAS use separate calls (extract claims, then verify them, sometimes one call per claim)
+for three reasons:
+
+- **Independence:** a judge that splits the answer while reading the passages can draw claim
+  boundaries around the problem, merging an unsupported detail into a supported claim or
+  leaving it out. Extracting claims without the passages removes that temptation.
+- **Weaker models** handled one long, two-part task less reliably than two short ones.
+- **Reuse:** the same claim list can feed faithfulness and answer correctness.
+
+With current models, one call is the sensible default for short answers like Sentinel's (two
+to five claims). Two guards keep it honest: require every sentence of the answer to be covered
+by at least one claim (code can check that the claims account for each sentence), and
+calibrate the judge against human labels (section 9). Split into two calls if calibration shows
+the single call is lenient.
 
 > Answer: "NVIDIA made about $60 million in H20 revenue [1], and the US government takes 15%
 > of it [2]."
@@ -428,15 +450,24 @@ temperature 0 where the model allows it, and for important comparisons judge mor
 
 ### Cost
 
-A claim-level faithfulness check is several calls per answer (split claims, then verify).
-Offline that's fine; online, judge a **sample** of requests (section 10).
+A judge's **output** is small (a few verdicts), but its **input** has to contain everything it
+checks. A faithfulness judge reads the question, the answer and every passage the answer was
+built from: for Sentinel's five 400-word passages, about 3,000 input tokens, the same as the
+answer call itself. So one judged answer costs roughly **one more answer call**, more if the
+judge runs on a stronger, pricier model (common, so that the judge is at least as capable as
+what it judges), and more again if it's split into two calls.
+
+Offline, judge every case. Online, see section 10: whether to judge every request or a sample
+is a question of statistics and volume, not of the per-call price.
 
 ---
 
-## 10. Online evals: per request, in production
+## 10. Per-request evals: measure, block or correct
 
-Live questions have no golden answer, so online evals are **reference-free**: they judge each
-response on its own terms.
+Live questions have no golden answer, so per-request checks are **reference-free**: they judge
+each response on its own terms. This section starts with **online evals**, which measure
+quality after the response; the end of the section covers using the same checks *inside* the
+request, to block or correct a response before the user sees it.
 
 | Check | Judge | Cost | Run on |
 | --- | --- | --- | --- |
@@ -444,24 +475,83 @@ response on its own terms.
 | Tool errors, empty retrieval, refusals | code | free | every request |
 | Latency, tokens, cost | code | free | every request |
 | Best reranker grade (context relevance signal: ≤ 5 means probably not in the filing) | already computed | free | every filings request |
-| Faithfulness, answer relevance | LLM judge | several calls | a **sample** (for example 5 to 10%) |
+| Faithfulness, answer relevance | LLM judge | about one answer call (it re-reads the passages) | every request at low traffic; a **sample** at scale |
 | User feedback (thumbs, corrections) | the user | free | when given |
 
-How it's usually wired:
+**Why sample: statistics, not per-call cost.** Online evals *measure a rate* ("what share of
+answers are unfaithful?"), and a rate doesn't need every request. The margin of error of a
+measured rate is about `1.96 × √(p(1 − p) / n)`: with n = 1,000 judged answers it is at most
+about ±3 points (at p = 50%), and about ±2 points at p = 10%. At 100,000 requests a day, judging
+1 to 5% gives that precision every day; judging all of them adds cost, not knowledge. At low
+traffic, judge everything: sampling only pays off at volume.
 
-- **Asynchronously**, after the response is sent: an eval must never slow down or break the
-  user's request.
+How it's usually wired, when the goal is to **measure**:
+
+- **Asynchronously**, after the response is sent: a measurement must never slow down or break
+  the user's request. (When the judgment should *change* the response, it runs in the request
+  instead; see below.)
 - **Scores attach to the trace** (in Langfuse: a score with a name and value on the trace), so
   you can filter "faithfulness < 0.5 this week" and open the exact request.
 - **Dashboards and alerts** on the averages: a drop after a deploy is a regression.
 - **Low scores go to review** (annotation queues), and confirmed failures become golden-set
   cases (the loop in section 2).
 
-### Evals vs guardrails
+### Measure, block or correct: three uses of the same judgment
 
-A **guardrail** runs *in the request* and can block or change the response (for example: refuse
-if no passage grades above 5). An **eval** runs after and only scores. The same check can be
-either; guardrails add latency and need to be cheap and reliable.
+The same check (is retrieval good enough? is the answer supported?) can be used three ways:
+
+| Use | When it runs | What it does | Runs on |
+| --- | --- | --- | --- |
+| **Measure** (online eval) | after the response | scores it; nothing changes for the user | a sample |
+| **Block** (guardrail) | in the request | refuses or replaces the response when the check fails | every request |
+| **Correct** (self-correction) | in the request | sends the work back: rewrite the question and search again, or regenerate the answer with feedback | every request |
+
+**Self-correction** is how a pipeline gets better answers, not just better measurements:
+
+```mermaid
+flowchart LR
+    Q["question"] --> S["search + rerank"]
+    S --> G1{"good passages?<br/>(best grade > 5)"}
+    G1 -->|no, first time| RW["rewrite the question"] --> S
+    G1 -->|yes| A["answer"]
+    G1 -->|no, after a retry| NF["say the filings<br/>don't answer it"]
+    A --> G2{"citations valid,<br/>claims supported?"}
+    G2 -->|no, first time| RG["regenerate, told which<br/>claims were unsupported"] --> G2
+    G2 -->|yes| OUT["respond"]
+    G2 -->|no, after a retry| CAV["respond with a caveat<br/>or refuse"]
+```
+
+Known patterns: **query rewriting** (turn the user's question into better search terms, or
+several queries); **Corrective RAG (CRAG)**, where a retrieval grader triggers a corrective
+step such as rewriting or another source; **answer grading with regeneration** (check
+faithfulness, regenerate with the unsupported claims named); **Self-RAG**, a model trained to
+emit its own reflection tokens; and **agentic RAG**, where the agent itself decides to search
+again with a better query (Sentinel's agent already does this: its traces show it rewriting
+the user's question before calling `search_filings`).
+
+What it costs, compared with measuring:
+
+- **Every request pays**, because the check must run to decide; there's no sampling.
+- **Latency:** each check adds a call (one to a few seconds); a retry repeats a whole stage.
+- **Streaming:** an answer can't be checked before it's written, so either hold the tokens
+  until the check passes, or stream and then append a correction.
+- **Loops need caps:** one retry per stage is typical; then answer with what you have, say so,
+  or refuse.
+- **The judge can be wrong:** a strict judge triggers needless retries; a lenient one gives
+  false confidence. Calibrate it (section 9).
+
+So use **cheap signals first**, the ones already computed or checkable by code: no passages,
+a low best reranker grade (in Sentinel, 5 or less usually means the filing doesn't answer it),
+citations to passages that don't exist. Add an LLM faithfulness check *in the request* where
+the stakes justify the latency, as they can for financial answers.
+
+Two rules keep this honest:
+
+- **Measure the loop with evals.** Run the golden set with and without self-correction, and
+  keep it only if quality improves enough to pay for the extra calls and latency.
+- **Keep measuring independently.** The judge inside the loop decided what the user saw, so
+  its own scores are biased. Online evals still judge a sample of the *final* answers,
+  separately.
 
 ---
 
@@ -529,9 +619,13 @@ Built by hand first (to learn what the numbers mean), one small PR at a time:
 4. **Per-request evals** (online): free checks on every request (citations, tool errors,
    cost, latency, best reranker grade) and a sampled faithfulness judge, sent to Langfuse as
    scores on the trace, after the response.
-5. **Feedback and review**: a feedback endpoint (thumbs up/down as a Langfuse score) and an
+5. **Self-correction in the request:** on a low best reranker grade, rewrite the question and
+   search once more; on invalid citations or unsupported claims, regenerate once with the
+   problems named; otherwise answer with a caveat. Kept only if the golden set shows a gain
+   worth the extra calls.
+6. **Feedback and review**: a feedback endpoint (thumbs up/down as a Langfuse score) and an
    annotation queue for low scores; reviewed failures join the golden set.
-6. **Golden sets in Langfuse** as datasets, so runs are stored and compared in the UI; and an
+7. **Golden sets in Langfuse** as datasets, so runs are stored and compared in the UI; and an
    eval gate that fails when a score drops below the last baseline.
 
 ---
@@ -578,6 +672,10 @@ Built by hand first (to learn what the numbers mean), one small PR at a time:
 | Calibration | Checking a judge against human labels before trusting it |
 | Cohen's kappa | Agreement between two raters, corrected for chance agreement |
 | Guardrail | A check inside the request that can block or change the response |
+| Self-correction | Using a check inside the request to send work back (search again, regenerate) |
+| Query rewriting | Turning the user's question into better search queries before or after a weak search |
+| Corrective RAG (CRAG) | A retrieval grader that triggers a corrective step when passages are weak |
+| Self-RAG | A model trained to emit reflection tokens that judge its own retrieval and answer |
 | Annotation queue | A list of traces for people to review and label |
 | Eval gate | A CI step that fails when an eval score drops below a threshold |
 | p50 / p95 latency | Median and 95th-percentile response time |
