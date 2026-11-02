@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from typing import Any
 
@@ -328,8 +329,15 @@ def test_eval_answers_command(
     )
     monkeypatch.setattr(generate_module, "get_chat_model", lambda *a, **k: answers)
 
+    monkeypatch.setenv("SENTINEL_DATA_DIR", str(tmp_path / "data"))
+    get_settings.cache_clear()
     assert main(["rag", "eval-answers", "tiny"]) == 0
     out = capsys.readouterr().out
+    (saved,) = (tmp_path / "data" / "evals").glob("answers-tiny-*.json")
+    assert f"saved to {saved}" in out
+    run = json.loads(saved.read_text())
+    assert [row["refusal"] for row in run["results"]] == ["partly", "yes"]
+    assert run["results"][0]["passages"][0]["source"].startswith("NVDA 10-K filed")
     lines = out.splitlines()
     h20 = next(line for line in lines if "Does the H20 need" in line)
     assert h20.split()[:5] == ["yes", "1.00", "0.50", "relevant", "partly"]

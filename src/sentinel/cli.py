@@ -16,6 +16,7 @@ sections), prints what it found and saves the result under ``.data/filings/``.
 ``sentinel rag eval`` runs step 8: the golden questions through search and rerank, scored.
 ``sentinel rag eval-answers`` runs the whole pipeline on them and scores the answers (LLM judges).
 ``sentinel rag golden-parts`` drafts the missing question parts in a golden set, for review.
+``sentinel rag crosscheck`` re-scores the last saved answer run with a second judge (DeepEval).
 Quotes around the question are optional: ``sentinel rag search export controls`` works too.
 """
 
@@ -562,6 +563,8 @@ async def _rag_eval_answers(golden: str) -> int:
     seconds = time.perf_counter() - started
     _print_answer_summary(results)
     print(f"{len(cases)} questions in {seconds:.0f} s")
+    saved = rag_eval_answers.save_results(results, golden, settings)
+    print(f"saved to {saved} (`make rag-crosscheck` scores it with a second judge)")
     return 0
 
 
@@ -588,6 +591,64 @@ async def _rag_golden_parts(golden: str) -> int:
     rag_eval.save_cases(path, cases)
     print(f"\nWritten to {path}. Review the diff (git diff), fix any part that's wrong, commit.")
     return 0
+
+
+async def _rag_crosscheck(run_file: str | None) -> int:
+    """Score a saved `rag eval-answers` run with DeepEval and show where the judges disagree."""
+    try:
+        from sentinel.rag import crosscheck  # DeepEval is a dev dependency: not in the app image
+    except ImportError:
+        print("DeepEval isn't installed here. Run it locally: make rag-crosscheck", file=sys.stderr)
+        return 1
+    settings = get_settings()
+    path = Path(run_file) if run_file else crosscheck.latest_run(settings.data_dir / "evals")
+    if path is None or not path.exists():
+        print("No saved answer run: run `make rag-eval-answers` first.", file=sys.stderr)
+        return 1
+    run = crosscheck.load_run(path)
+    rows = run["results"]
+    print(f"run:          {path} ({len(rows)} answers, our judge: {run['judge_model']})")
+    print(f"second judge: DeepEval (faithfulness, answer relevancy) on {settings.strong_model}\n")
+    print(f"{'faithful: ours / deepeval':>27}   {'relevant: ours / deepeval':>27}   question")
+
+    judge = crosscheck.SentinelJudge(settings)
+    comparisons = []
+    for row in rows:  # one at a time: each DeepEval metric makes several judge calls
+        result = await crosscheck.compare(row, judge)
+        comparisons.append(result)
+        _print_crosscheck_row(result)
+    _print_crosscheck_summary(comparisons)
+    return 0
+
+
+def _print_crosscheck_row(c: Any) -> None:
+    def pair(ours: float | None, theirs: float, agrees: bool | None) -> str:
+        mark = {True: "ok", False: "DIFFER", None: "-"}[agrees]
+        ours_text = "-" if ours is None else f"{ours:.2f}"
+        return f"{ours_text:>5} / {theirs:.2f}  {mark:<6}"
+
+    faith = pair(c.ours_faithfulness, c.theirs.faithfulness, c.faithfulness_agrees())
+    relevant = pair(c.ours_completeness, c.theirs.relevancy, c.relevance_agrees())
+    print(f"{faith:>27}   {relevant:>27}   {c.question[:60]}")
+    if c.faithfulness_agrees() is False:
+        print(f"{'':6}deepeval faithfulness: {c.theirs.faithfulness_reason[:200]}")
+    if c.relevance_agrees() is False:
+        print(f"{'':6}deepeval relevancy: {c.theirs.relevancy_reason[:200]}")
+
+
+def _print_crosscheck_summary(comparisons: list[Any]) -> None:
+    def ratio(values: list[bool | None]) -> str:
+        known = [v for v in values if v is not None]
+        return f"{sum(known)}/{len(known)}" + (f"  {sum(known) / len(known):.0%}" if known else "")
+
+    print()
+    print(f"faithfulness agreement   {ratio([c.faithfulness_agrees() for c in comparisons])}")
+    print(f"relevance agreement      {ratio([c.relevance_agrees() for c in comparisons])}")
+    differ = [c.question for c in comparisons if c.disagrees()]
+    if differ:
+        print("\nlabel these first (the judges disagree):")
+        for question in differ:
+            print(f"  - {question}")
 
 
 def _print_answer_row(result: rag_eval_answers.AnswerResult) -> None:
@@ -730,6 +791,10 @@ def main(argv: list[str] | None = None) -> int:
         "golden-parts", help="draft missing question parts in a golden set, for review"
     )
     golden_parts.add_argument("golden", nargs="?", default="nvda_10k", help="golden set name")
+    cross = rag_steps.add_parser(
+        "crosscheck", help="re-score the last saved answer run with a second judge (DeepEval)"
+    )
+    cross.add_argument("run", nargs="?", help="a saved run file (default: the newest)")
     args = parser.parse_args(argv)
     # A question can arrive as several words: typed without quotes, or split at the spaces by
     # an IDE run configuration. Either way it's one question.
@@ -762,6 +827,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_rag_eval_answers(args.golden))
     if args.command == "rag" and args.step == "golden-parts":
         return asyncio.run(_rag_golden_parts(args.golden))
+    if args.command == "rag" and args.step == "crosscheck":
+        return asyncio.run(_rag_crosscheck(args.run))
     return asyncio.run(_smoke(Tier(args.tier), args.effort, args.question))
 
 

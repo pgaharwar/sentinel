@@ -98,7 +98,7 @@ cases; the offline eval stops them from coming back.
 | `make smoke` | smoke test, end-to-end | none (you read it) | built |
 | `make rag-eval`: hit@5, MRR, recall@5, precision@5, nDCG@5, found-in-20 per stage | offline, retrieval, reference-based | code (evidence phrases) | built |
 | `make rag-eval-answers`: key facts, faithfulness, completeness, citations, full and partial refusals | offline, end-to-end | code + specialized LLM judges | built (judges not yet calibrated: gap G19) |
-| RAGAS cross-check: a second judge on the same answers, with agreement | offline, end-to-end | framework | next |
+| `make rag-crosscheck`: DeepEval as a second judge on the same saved answers, with agreement | offline, end-to-end | framework (DeepEval) | built (RAGAS on hold: section 12) |
 | Agent: right tools, rounds, errors | offline, end-to-end | code | planned |
 | Per-request scores (citations, faithfulness on a sample, cost, latency) | online, reference-free | code + LLM judge | planned |
 | Self-correction in the request (rewrite and re-search on weak retrieval; regenerate on unsupported claims) | in the request, reference-free | code + LLM judge | planned |
@@ -631,8 +631,8 @@ All of them implement the ideas above; they differ in what they emphasise and wh
 
 | Framework | What it is | Strengths | Metrics (examples) | Fit for Sentinel |
 | --- | --- | --- | --- | --- |
-| **RAGAS** | Python library of RAG/agent metrics, plus test-set generation | the standard RAG metric set; synthetic golden sets | context precision, context recall, context entities recall, noise sensitivity, response relevancy, faithfulness; agent: tool call accuracy, agent goal accuracy, topic adherence; traditional: exact match, BLEU, ROUGE | the LLM-judged answer metrics, or generating more golden cases |
-| **DeepEval** | Python eval framework built like pytest (test cases, metrics, thresholds) | evals as unit tests in CI; custom criteria (G-Eval) | contextual precision, contextual recall, contextual relevancy, faithfulness, answer relevancy; plus hallucination, bias, task completion, tool correctness | an "eval gate" in CI that fails when a score drops |
+| **RAGAS** | Python library of RAG/agent metrics, plus test-set generation | the standard RAG metric set; synthetic golden sets | context precision, context recall, context entities recall, noise sensitivity, response relevancy, faithfulness; agent: tool call accuracy, agent goal accuracy, topic adherence; traditional: exact match, BLEU, ROUGE | on hold: doesn't install alongside our LangChain 1.x stack (see below) |
+| **DeepEval** | Python eval framework built like pytest (test cases, metrics, thresholds) | evals as unit tests in CI; custom criteria (G-Eval) | contextual precision, contextual recall, contextual relevancy, faithfulness, answer relevancy; plus hallucination, bias, task completion, tool correctness | **the second judge** (`make rag-crosscheck`); later the eval gate in CI |
 | **TruLens** | instrumentation plus "feedback functions" scored on traces | the RAG triad; scoring live runs | context relevance, groundedness, answer relevance | per-request scoring of the triad |
 | **Langfuse** (already in our stack) | tracing platform with datasets, experiments and scores | eval results next to traces; online LLM-as-judge rules; annotation queues; self-hosted | any: scores are numeric, categorical, boolean or text, from code, a managed judge, the SDK or people | store golden sets as datasets, experiment runs, online scores |
 | **LangSmith** | LangChain's hosted tracing, datasets, experiments and evaluators | tight LangChain/LangGraph integration; online evaluators; pairwise comparison | custom code and LLM evaluators | the managed alternative to Langfuse |
@@ -651,6 +651,60 @@ Sources for the framework details: the [RAGAS metric list](https://docs.ragas.io
 [TruLens](https://www.trulens.org/) and [Langfuse evaluation concepts](https://langfuse.com/docs/evaluation/core-concepts).
 Framework APIs change often; check their docs before relying on a specific function.
 
+### Sentinel's choice: DeepEval as the second judge, RAGAS on hold (2026-11-02)
+
+We planned RAGAS as the cross-check judge. It doesn't install cleanly next to our stack, so
+the cross-check uses **DeepEval** (4.3), and RAGAS waits for a fix.
+
+**Why RAGAS is on hold** (RAGAS 0.4.3, its latest release, from January 2026):
+
+1. **It fails to import.** `ragas/llms/base.py` imports
+   `langchain_community.chat_models.vertexai` at the top of the module, to list Vertex AI among
+   models that support several completions per call. `langchain-community` 0.4.2 removed that
+   file (Vertex AI moved to its own package), so `import ragas` fails even if you never use
+   Google models. Sentinel doesn't depend on `langchain-community` at all; RAGAS pulls it in.
+   The known workaround is pinning `langchain-community<0.4.2` until RAGAS makes the import
+   optional (upstream issue #2745;
+   [an example of the pin](https://github.com/decko/raki/pull/337)).
+2. **It would downgrade the app's OpenAI SDK.** RAGAS depends on `instructor`, which can't
+   coexist with `openai` 3.37 (through `jiter`), so the resolver drops `openai` to 3.3. One lock
+   file covers the app and its dev tools, so the *app* would ship the older SDK too.
+
+Running RAGAS in its own environment (a separate script with its own pins, reading the saved
+run file) would avoid both problems; we chose the dependency that fits instead.
+
+**What we miss without RAGAS** (capabilities with no DeepEval equivalent, or a different one):
+
+| RAGAS capability | What it does | In Sentinel instead |
+| --- | --- | --- |
+| Noise sensitivity | how often irrelevant passages in the context lead to wrong claims | nothing yet; faithfulness catches the wrong claims, not their cause |
+| Context entities recall | share of the reference's entities (names, figures) found in the retrieved passages | our evidence phrases and recall@k cover part of it |
+| Response relevancy (question regeneration) | writes questions the answer would answer and compares their embeddings with the real question | DeepEval's answer relevancy judges each statement instead; our completeness checks the question's parts |
+| Factual correctness | claim-level precision, recall and F1 of the answer against a reference answer | our key `facts` (presence only); a DeepEval G-Eval criterion could approximate it |
+| NVIDIA metrics (answer accuracy, context relevance, response groundedness) | each scored by two judge prompts and averaged | our specialized judges; no two-prompt averaging |
+| Non-LLM context precision and recall | retrieval metrics against reference passages or ids, no judge calls | our own evidence-phrase metrics in `make rag-eval` |
+| Knowledge-graph test-set generation | builds a graph of the documents and writes single-hop and multi-hop, specific and abstract questions | DeepEval's `Synthesizer` generates questions from passages (a different method); our golden set is hand-written |
+| Traditional text metrics in one place | BLEU, ROUGE, chrF, string presence | DeepEval has exact and pattern match; others would need another library |
+| Prompt optimization (0.4.3) | DSPy-based optimisation of metric prompts | not needed yet |
+| Common vocabulary | its metric names (context precision/recall, faithfulness, response relevancy) are the most cited | DeepEval's are close: contextual precision/recall/relevancy, faithfulness, answer relevancy |
+
+**What DeepEval brings:** pytest-style evals (`assert_test`, `deepeval test run`) for the
+future eval gate; custom criteria (G-Eval, DAG); safety metrics (bias, toxicity, PII leakage,
+misuse, and non-advice, relevant to our "no personalised investment advice" rule); agent
+metrics (task completion, tool correctness, goal accuracy, plan adherence); conversation
+metrics; a `Synthesizer` for drafting golden questions.
+
+**How we run it:** a dev dependency, so it's not in the app's Docker image; `make
+rag-crosscheck` runs locally on the run saved by `make rag-eval-answers`. Its judge calls go
+through `get_chat_model()` (a small adapter, `SentinelJudge`), so both judges use the same
+model. Its anonymous telemetry is switched off, and its auto-loading pytest plugin is disabled
+(it started telemetry on every test run). Adding it moved one existing package in the lock:
+`click` 8.5 to 8.3.
+
+**When to revisit:** when a RAGAS release makes the Vertex AI import optional and installs
+next to `openai` 3.37+. Check by running `uv add --dev ragas` in a scratch copy of the repo; if
+the lock changes nothing the app uses, RAGAS can join DeepEval as a third judge.
+
 ---
 
 ## 13. Sentinel's eval roadmap
@@ -663,8 +717,9 @@ Built by hand first (to learn what the numbers mean), one small PR at a time:
 2. ~~**Answer quality**~~ (built): `make rag-eval-answers` runs `retrieve()` and `generate()` on
    each golden question; code checks key facts and citations; specialized judges (`judges.py`)
    check faithfulness (claims extracted blind, then verified) and completeness and refusal
-   (question split blind, then each part checked). Next: a RAGAS cross-check on the same
-   answers, and hand labels to calibrate the judges (gap G19).
+   (question split blind, then each part checked). Cross-checked by a second judge,
+   DeepEval (`make rag-crosscheck`), on the same saved answers; RAGAS is on hold (section 12).
+   Next: hand labels for the answers the judges disagree on, to calibrate them (gap G19).
 3. **Agent trajectories** (offline, code): cases gain expected tools; run the agent and score
    tool selection, rounds, errors and cost.
 4. **Per-request evals** (online): free checks on every request (citations, tool errors,

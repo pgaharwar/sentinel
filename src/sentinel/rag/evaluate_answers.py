@@ -26,15 +26,18 @@ explanations have none and are judged by faithfulness and completeness only.
 
 from __future__ import annotations
 
+import json
 import time
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import psycopg
 
 from sentinel.config import Settings
 from sentinel.rag.evaluate import Case, is_relevant
-from sentinel.rag.generate import generate
+from sentinel.rag.generate import generate, source_label
 from sentinel.rag.judges import AnswerJudgment, judge_answer
 from sentinel.rag.retrieve import retrieve
 from sentinel.rag.search import Hit
@@ -120,3 +123,46 @@ def mean_completeness(results: list[AnswerResult]) -> float | None:
     """Average share of the question's parts covered, over questions the filing can answer."""
     scores = [r.judgment.completeness() for r in results if r.case.evidence]
     return sum(scores) / len(scores) if scores else None
+
+
+# --- saving a run ------------------------------------------------------------------------------
+#
+# Each run is saved as JSON under .data/evals/, so runs can be compared over time and a second
+# judge (`crosscheck.py`) can score the very same answers without re-running the pipeline.
+
+
+def save_results(results: list[AnswerResult], golden: str, settings: Settings) -> Path:
+    """Write the run to .data/evals/answers-<golden>-<UTC time>.json and return the path."""
+    folder = settings.data_dir / "evals"
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    path = folder / f"answers-{golden}-{stamp}.json"
+    run = {
+        "golden": golden,
+        "created": datetime.now(UTC).isoformat(timespec="seconds"),
+        "answer_model": settings.fast_model,
+        "judge_model": settings.strong_model,
+        "results": [_result_row(r) for r in results],
+    }
+    path.write_text(json.dumps(run, indent=2, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def _result_row(r: AnswerResult) -> dict[str, Any]:
+    judgment = r.judgment
+    return {
+        "question": r.case.question,
+        "has_answer": bool(r.case.evidence),  # False: the filing can't answer it
+        "answer": r.answer,
+        "passages": [{"source": source_label(h), "text": h.text} for h in r.sources],
+        "faithfulness": judgment.faithfulness(),
+        "unsupported": judgment.unsupported(),
+        "completeness": judgment.completeness(),
+        "parts": [
+            {"part": part, "status": str(status)}
+            for part, status in zip(judgment.parts, judgment.statuses, strict=True)
+        ],
+        "refusal": judgment.refusal(),
+        "correct": r.correct(),
+        "citations_valid": r.citations_valid(),
+    }
