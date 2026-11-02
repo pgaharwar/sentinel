@@ -457,28 +457,47 @@ async def _rag_eval(golden: str) -> int:
         answerable = sum(1 for case in cases if case.evidence)
         print(f"golden set: {golden} ({len(cases)} questions, {answerable} with an answer)")
         print(f"embedding:  {settings.embedding_model}   reranker: {settings.fast_model}\n")
-        print("rank of the first passage with the evidence (- = not among the 20 candidates)")
-        print(f"{'vector':>6} {'words':>6} {'fused':>6} {'rerank':>6} {'grade':>5}  question")
+        print("rank of the first passage with the evidence (- = not among the 20 candidates);")
+        print("rel = stored chunks that contain the evidence")
+        print(
+            f"{'vector':>6} {'words':>6} {'fused':>6} {'rerank':>6} {'grade':>5} {'rel':>3}"
+            "  question"
+        )
 
         started = time.perf_counter()
         results = []
         for case in cases:  # one at a time: each already makes 20 reranker calls at once
             result = await rag_eval.evaluate_case(conn, case, settings)
             results.append(result)
-            ranks = [f"#{r}" if r else "-" for r in result.ranks.values()]
-            note = "" if case.evidence else "  (no answer in the filing)"
+            ranks = [f"#{r}" if (r := result.rank(stage)) else "-" for stage in rag_eval.STAGES]
+            note = ""
+            if not case.evidence:
+                note = "  (no answer in the filing)"
+            elif not result.total_relevant:
+                note = "  (! evidence is in no stored chunk: check the phrase)"
             print(
                 f"{ranks[0]:>6} {ranks[1]:>6} {ranks[2]:>6} {ranks[3]:>6} "
-                f"{result.best_grade:5.0f}  {case.question[:70]}{note}"
+                f"{result.best_grade:5.0f} {result.total_relevant:3}  {case.question[:64]}{note}"
             )
     seconds = time.perf_counter() - started
 
-    print(f"\n{'stage':8}  hit@{rag_eval.TOP}    MRR  found in {rag_rerank.CANDIDATES}")
+    k, n = rag_eval.TOP, rag_rerank.CANDIDATES
+    print(
+        f"\nscored over {len(rag_eval.scored(results))} questions (with evidence in a stored chunk)"
+    )
+    print(
+        f"{'stage':8}  {f'hit@{k}':>5}  {'MRR':>5}  {f'recall@{k}':>8}  {f'prec@{k}':>6}  "
+        f"{f'nDCG@{k}':>6}  found in {n}"
+    )
     for stage in rag_eval.STAGES:
-        hit = rag_eval.hit_rate(results, stage)
-        mrr = rag_eval.mean_reciprocal_rank(results, stage)
-        found = rag_eval.hit_rate(results, stage, k=rag_rerank.CANDIDATES)
-        print(f"{stage:8}  {hit:5.0%}  {mrr:5.2f}  {found:10.0%}")
+        print(
+            f"{stage:8}  {rag_eval.hit_rate(results, stage):5.0%}  "
+            f"{rag_eval.mean_reciprocal_rank(results, stage):5.2f}  "
+            f"{rag_eval.recall_at(results, stage):8.0%}  "
+            f"{rag_eval.precision_at(results, stage):6.0%}  "
+            f"{rag_eval.ndcg_at(results, stage):6.2f}  "
+            f"{rag_eval.hit_rate(results, stage, k=n):11.0%}"
+        )
     no_answer = [f"{r.best_grade:.0f}" for r in results if not r.case.evidence]
     if no_answer:
         print(f"\nbest grade for questions the filing can't answer: {', '.join(no_answer)}")

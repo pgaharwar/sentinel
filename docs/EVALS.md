@@ -96,8 +96,7 @@ cases; the offline eval stops them from coming back.
 | --- | --- | --- | --- |
 | Unit and DB tests (fake models) | correctness of code | code | built (`make check`, CI) |
 | `make smoke` | smoke test, end-to-end | none (you read it) | built |
-| `make rag-eval`: hit@5, MRR, found-in-20 per stage | offline, retrieval, reference-based | code (evidence phrases) | built |
-| recall@k, precision@k, nDCG on the same set | offline, retrieval | code | next |
+| `make rag-eval`: hit@5, MRR, recall@5, precision@5, nDCG@5, found-in-20 per stage | offline, retrieval, reference-based | code (evidence phrases) | built |
 | Answer quality: faithfulness, relevance, correctness, citations, refusals | offline, end-to-end | code + LLM judge | next |
 | Agent: right tools, rounds, errors | offline, end-to-end | code | planned |
 | Per-request scores (citations, faithfulness on a sample, cost, latency) | online, reference-free | code + LLM judge | planned |
@@ -519,8 +518,9 @@ Framework APIs change often; check their docs before relying on a specific funct
 
 Built by hand first (to learn what the numbers mean), one small PR at a time:
 
-1. **Retrieval, more metrics** (offline, code): add recall@5, precision@5 and nDCG@5 to
-   `make rag-eval`, using the evidence phrases (every chunk containing one counts as relevant).
+1. ~~**Retrieval, more metrics**~~ (built): recall@5, precision@5 and nDCG@5 in `make rag-eval`,
+   with every stored chunk containing the evidence counted as relevant, and questions whose
+   evidence is in no stored chunk flagged instead of scored.
 2. **Answer quality** (offline, code + judge): golden cases gain a reference answer; for each,
    run `rag answer` and score faithfulness (claim-level judge), answer relevance, correctness,
    citation validity and refusals on the unanswerable cases. `make rag-eval-answers`.
