@@ -14,7 +14,7 @@ sections), prints what it found and saves the result under ``.data/filings/``.
 ``sentinel rag rerank "question"`` runs step 6: search for 20 candidates, then a model grades each.
 ``sentinel rag answer "question"`` runs step 7: retrieve the best passages and answer from them.
 ``sentinel rag eval`` runs step 8: the golden questions through search and rerank, scored.
-``sentinel rag eval-answers`` runs the whole pipeline on them and scores the answers (LLM judge).
+``sentinel rag eval-answers`` runs the whole pipeline on them and scores the answers (LLM judges).
 Quotes around the question are optional: ``sentinel rag search export controls`` works too.
 """
 
@@ -533,14 +533,18 @@ async def _rag_eval_answers(golden: str) -> int:
             return 1
 
         print(f"golden set: {golden} ({len(cases)} questions)")
-        print(f"answers:    {settings.fast_model}   judge: {settings.strong_model}\n")
+        print(
+            f"answers:    {settings.fast_model}   "
+            f"judges: {settings.fast_model} (prepare), {settings.strong_model} (judge)\n"
+        )
         print("facts = key facts present; faith = share of claims the passages support;")
-        print("rel = judge relevance 0-2; cites = citations; refused = said the filing doesn't say")
-        print(f"{'facts':>5} {'faith':>5} {'rel':>3} {'cites':>8} {'refused':>7}  question")
+        print("parts = share of the question's parts covered; cites = citations;")
+        print("refused = said the filings don't contain it (yes / partly / no)")
+        print(f"{'facts':>5} {'faith':>5} {'parts':>5} {'cites':>8} {'refused':>8}  question")
 
         started = time.perf_counter()
         results = []
-        for case in cases:  # one at a time: each runs search, 20 reranker calls, answer, judge
+        for case in cases:  # one at a time: search, 20 reranker calls, answer, 4 judge calls
             result = await rag_eval_answers.evaluate_answer(conn, case, settings)
             results.append(result)
             _print_answer_row(result)
@@ -562,15 +566,19 @@ def _print_answer_row(result: rag_eval_answers.AnswerResult) -> None:
         cites = "none"
     else:
         cites = {True: "relevant", False: "other", None: "ok"}[relevant]
-    refused = ("yes" if result.judgment.refusal else "no") + ("" if result.refusal_ok() else " !")
+    refused = result.judgment.refusal() + ("" if result.refusal_ok() else " !")
+    parts = f"{result.judgment.completeness():.2f}"
     print(
-        f"{facts:>5} {faith_text:>5} {result.judgment.relevance:3} {cites:>8} {refused:>7}  "
+        f"{facts:>5} {faith_text:>5} {parts:>5} {cites:>8} {refused:>8}  "
         f"{result.case.question[:60]}"
     )
+    if len(result.judgment.parts) > 1:
+        for part, status in zip(result.judgment.parts, result.judgment.statuses, strict=True):
+            print(f"{'':38}part: {part} ({status})")
     for claim in result.judgment.unsupported():
-        print(f"{'':35}unsupported: {claim}")
-    if result.skipped:
-        print(f"{'':35}judge skipped sentences {result.skipped}")
+        print(f"{'':38}unsupported: {claim}")
+    if result.judgment.skipped:
+        print(f"{'':38}a judge skipped: {', '.join(result.judgment.skipped)}")
 
 
 def _print_answer_summary(results: list[rag_eval_answers.AnswerResult]) -> None:
@@ -581,19 +589,26 @@ def _print_answer_summary(results: list[rag_eval_answers.AnswerResult]) -> None:
     answerable = [r for r in results if r.case.evidence]
     unanswerable = [r for r in results if not r.case.evidence]
     faith = rag_eval_answers.mean_faithfulness(results)
-    relevance = rag_eval_answers.mean_relevance(results)
+    completeness = rag_eval_answers.mean_completeness(results)
     fully = [None if (f := r.judgment.faithfulness()) is None else f == 1.0 for r in results]
     print()
     print(f"correct (key facts present)    {ratio([r.correct() for r in results])}")
     print(f"faithfulness, mean             {'-' if faith is None else f'{faith:.2f}'}")
     print(f"fully faithful answers         {ratio(fully)}")
-    print(f"relevance, mean (0-2)          {'-' if relevance is None else f'{relevance:.1f}'}")
+    print(
+        f"completeness, mean             {'-' if completeness is None else f'{completeness:.2f}'}"
+    )
     print(f"citations valid                {ratio([r.citations_valid() for r in results])}")
     print(f"cites a relevant passage       {ratio([r.cites_relevant() for r in results])}")
-    print(f"correct refusals (no answer)   {ratio([r.judgment.refusal for r in unanswerable])}")
-    print(f"false refusals (has answer)    {ratio([r.judgment.refusal for r in answerable])}")
-    skipped = sum(1 for r in results if r.skipped)
-    print(f"judge skipped sentences in     {skipped} answers")
+    refused = [r.judgment.refusal() == "yes" for r in unanswerable]
+    false_refusals = [r.judgment.refusal() == "yes" for r in answerable]
+    print(f"correct refusals (no answer)   {ratio(list(refused))}")
+    print(f"false refusals (has answer)    {ratio(list(false_refusals))}")
+    print(
+        f"partial refusals               {sum(r.judgment.refusal() == 'partly' for r in results)}"
+    )
+    skipped = sum(1 for r in results if r.judgment.skipped)
+    print(f"a judge skipped something in   {skipped} answers")
 
 
 def _print_ranking(title: str, hits: list[rag_search.Hit]) -> None:

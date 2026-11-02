@@ -197,8 +197,10 @@ make rag-eval      # needs NVDA's 10-K stored; about 280 reranker calls
 ```
 
 **Step 8, part 2:** run the whole pipeline on the same questions and score the answers: key facts
-present, faithfulness (an LLM judge on the strong tier checks every claim against the passages),
-relevance, valid and relevant citations, and refusals on the questions the filing can't answer.
+present, faithfulness (claims extracted without the passages, then checked against them),
+completeness (the question split into parts without the answer, then each part checked),
+valid and relevant citations, and full or partial refusals. Specialized LLM judges, four calls
+per answer.
 
 ```bash
 make rag-eval-answers

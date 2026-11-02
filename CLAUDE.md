@@ -113,7 +113,7 @@ src/sentinel/
   data/              data sources: http.py (retries, cache), edgar.py, finnhub.py, companies.py
   tools.py           agent tools (return JSON or "Error: ..." text, never raise)
   rag/               RAG pipeline, one module per step (load, split, embed, store, search, rerank,
-                     retrieve = search + rerank, generate, evaluate, judge,
+                     retrieve = search + rerank, generate, evaluate, judges,
                      evaluate_answers; golden/ question sets)
   graphs/            LangGraph graphs (state.py holds state + RunContext; ask.py is the agent)
   api/               FastAPI app, routes, schemas

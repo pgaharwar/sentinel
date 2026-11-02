@@ -67,6 +67,7 @@ class Case:
     ticker: str
     evidence: list[str]  # phrases an answering passage contains; empty = no answer in the filing
     facts: list[str] = field(default_factory=list)  # key facts a correct answer states (part 2)
+    parts: list[str] = field(default_factory=list)  # parts a full answer covers; none = one part
 
 
 @dataclass
@@ -83,10 +84,17 @@ class CaseResult:
 
 
 def load_cases(path: Path) -> list[Case]:
-    """Read a golden set: a JSON list of {"question", "ticker", "evidence": [...], "facts"?}."""
+    """Read a golden set: a JSON list of {"question", "ticker", "evidence", "facts"?, "parts"?}."""
     rows = json.loads(path.read_text(encoding="utf-8"))
     return [
-        Case(row["question"], row["ticker"], row["evidence"], row.get("facts", [])) for row in rows
+        Case(
+            row["question"],
+            row["ticker"],
+            row["evidence"],
+            row.get("facts", []),
+            row.get("parts", []),
+        )
+        for row in rows
     ]
 
 
