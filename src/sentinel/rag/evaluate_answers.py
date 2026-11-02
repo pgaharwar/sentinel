@@ -6,20 +6,22 @@ and scores the answer.
 
 - **correct** (code): the case's key `facts` appear in the answer. Catches wrong or missing
   figures.
-- **faithful** (judge): the share of the answer's claims a passage supports. Catches
+- **faithful** (judges): the share of the answer's claims a passage supports. Catches
   hallucinated or overstated claims.
-- **relevant** (judge): 2 answers the question, 1 partly, 0 doesn't. Catches dodging.
+- **complete** (judges): the share of the question's parts the answer covers. Catches
+  dodging, and answering only half of a two-part question.
 - **citations** (code): every [n] is a real passage, and one of them holds the evidence.
   Catches invented or useless citations.
-- **refusal** (judge): did it say the filings don't answer it? Right for questions with no
-  evidence, wrong for the rest. Catches made-up answers and over-cautious ones.
+- **refusal** (judges): did it say the filings don't contain the answer, for every part
+  ("yes"), some parts ("partly") or none ("no")? A full refusal is right for questions with no
+  evidence and wrong for the rest.
 
-Code does what code can (facts, citations); the LLM judge (`judge.py`, strong tier) does what
-needs reading (claims, relevance, refusals). See docs/EVALS.md, sections 6 and 9.
+Code does what code can (facts, citations); the specialized LLM judges (`judges.py`) do what
+needs reading. See docs/EVALS.md, sections 6 and 9.
 
 Key facts are short strings that a correct answer contains, with " | " between acceptable
 spellings: "75.0% | 75%". They're written for figures and other exact facts; questions about
-explanations have none and are judged by faithfulness and relevance only.
+explanations have none and are judged by faithfulness and completeness only.
 """
 
 from __future__ import annotations
@@ -33,7 +35,7 @@ import psycopg
 from sentinel.config import Settings
 from sentinel.rag.evaluate import Case, is_relevant
 from sentinel.rag.generate import generate
-from sentinel.rag.judge import Judgment, judge_answer
+from sentinel.rag.judges import AnswerJudgment, judge_answer
 from sentinel.rag.retrieve import retrieve
 from sentinel.rag.search import Hit
 
@@ -44,8 +46,7 @@ class AnswerResult:
     answer: str
     sources: list[Hit]  # the passages the answer was written from, [1] first
     cited: list[int]  # the passage numbers it cites
-    judgment: Judgment
-    skipped: list[int]  # sentence numbers the judge left out
+    judgment: AnswerJudgment
     seconds: float
 
     def facts_found(self) -> list[bool]:
@@ -66,8 +67,10 @@ class AnswerResult:
         return any(is_relevant(hit.text, self.case) for hit in cited)
 
     def refusal_ok(self) -> bool:
-        """Refused exactly when the filing can't answer (the case has no evidence)."""
-        return self.judgment.refusal == (not self.case.evidence)
+        """A full refusal exactly when the filing can't answer (the case has no evidence). A
+        partial refusal on an answerable question is fine: part of it may not be in the filing."""
+        refused = self.judgment.refusal() == "yes"
+        return refused == (not self.case.evidence)
 
 
 def has_fact(answer: str, fact: str) -> bool:
@@ -83,14 +86,13 @@ async def evaluate_answer(
     started = time.perf_counter()
     passages = await retrieve(conn, case.question, settings, case.ticker)
     answer = await generate(case.question, passages, settings)
-    judgment, skipped = await judge_answer(case.question, passages, answer.text, settings)
+    judgment = await judge_answer(case.question, passages, answer.text, settings)
     return AnswerResult(
         case=case,
         answer=answer.text,
         sources=answer.sources,
         cited=answer.cited,
         judgment=judgment,
-        skipped=skipped,
         seconds=time.perf_counter() - started,
     )
 
@@ -110,7 +112,7 @@ def mean_faithfulness(results: list[AnswerResult]) -> float | None:
     return sum(scores) / len(scores) if scores else None
 
 
-def mean_relevance(results: list[AnswerResult]) -> float | None:
-    """Average judge relevance (0 to 2) over questions the filing can answer."""
-    scores = [r.judgment.relevance for r in results if r.case.evidence]
+def mean_completeness(results: list[AnswerResult]) -> float | None:
+    """Average share of the question's parts covered, over questions the filing can answer."""
+    scores = [r.judgment.completeness() for r in results if r.case.evidence]
     return sum(scores) / len(scores) if scores else None

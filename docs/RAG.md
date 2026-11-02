@@ -857,42 +857,53 @@ some that the filing can't answer.
 
 `make rag-eval` measures retrieval. `make rag-eval-answers` runs the **whole pipeline** on every
 golden question (`retrieve()`, then `generate()`) and scores what the model wrote. Code checks
-what code can; an LLM judge checks what needs reading:
+what code can; specialized LLM judges check what needs reading:
 
 | Column | Judged by | What it means |
 | --- | --- | --- |
 | `facts` | code | the question's key `facts` appear in the answer (`yes` / `NO`; `-` when it has none) |
-| `faith` | judge | faithfulness: the share of the answer's claims a passage supports |
-| `rel` | judge | relevance: 2 answers the question, 1 partly, 0 doesn't |
+| `faith` | judges | faithfulness: the share of the answer's claims a passage supports |
+| `parts` | judges | completeness: the share of the question's parts the answer covers (partly = half) |
 | `cites` | code | `relevant` (a cited passage holds the evidence), `other`, `none`, `INVALID` (cites a passage that doesn't exist) |
-| `refused` | judge | it said the filings don't answer it; `!` when that's wrong |
+| `refused` | judges | the answer says the filings don't contain it: for every part (`yes`), some (`partly`) or none (`no`); `!` when a full refusal is wrong |
 
-Under a row, each **unsupported claim** is printed, so you see *why* faithfulness dropped.
+Under a row: each **unsupported claim**, and for multi-part questions each **part** with its
+status, so you see *why* a score dropped.
 
 **Key facts** live in the golden set next to the evidence: `"facts": ["71.1%", "75.0% | 75%"]`
 (all must appear; ` | ` separates accepted spellings). Only exact facts get them (figures,
-dates, names); explanation questions are judged on faithfulness and relevance.
+dates, names); explanation questions are judged on faithfulness and completeness. The set also
+has a **two-part question** and a **half-answerable one** (H20 revenue, plus a forecast the
+filing doesn't give), where the right answer is a partial refusal.
 
-**The judge** (`rag/judge.py`) is one **strong-tier** call per answer, with structured output:
+**The judges** (`rag/judges.py`): one criterion each, and a blind preparation step for each
+pipeline, so no judge sets up the task it then grades:
 
-- **Code numbers the answer's sentences**; the judge lists, for every numbered sentence, its
-  claims and whether a passage supports each one (with the passage number). Code then checks
-  that every sentence was accounted for, so the judge can't quietly skip an unsupported one
-  ("judge skipped sentences" in the summary).
-- The same call gives **relevance** (0 to 2) and **refusal** (yes / no).
-- **Why the strong tier:** the judge must be at least as capable as the model it grades, or it
-  misses subtle overstatements; answers come from the fast tier.
-- **Not calibrated yet** (gap G19): until its verdicts are compared with hand labels, read its
-  scores as a strong hint, and read the printed unsupported claims yourself.
+| Pipeline | Round 1 (fast tier, blind) | Round 2 (strong tier) |
+| --- | --- | --- |
+| Faithfulness | `extract_claims()`: the claims in each code-numbered sentence, **without the passages** | `verify_claims()`: each claim against the passages |
+| Completeness and refusal | `split_question()`: the parts of the question, **without the answer** | `check_parts()`: each part answered, partly, ignored or "not in the filings" |
+
+- **Why blind preparation:** a judge that picks the claims while reading the passages can draw
+  claim boundaries around a problem; parts chosen after reading the answer can be bent to fit
+  it. Fixing them first keeps the second step honest.
+- **Code checks the judges' bookkeeping:** every sentence, claim and part must come back; what
+  a judge leaves out is reported ("a judge skipped") and an unverified claim counts as
+  unsupported.
+- **Four calls per answer, in two parallel rounds.** The fast tier does the mechanical steps;
+  the strong tier does the judging, because a judge must be at least as capable as the
+  fast-tier model it grades.
+- **Not calibrated yet** (gap G19): until their verdicts are compared with hand labels, read
+  the scores as strong hints, and read the printed claims and parts yourself.
 
 ```bash
-make rag-eval-answers   # per question: search, 20 reranker calls, the answer, one judge call
+make rag-eval-answers   # per question: search, 20 reranker calls, the answer, 4 judge calls
 ```
 
 The summary reports: correct (key facts), mean faithfulness and fully faithful answers, mean
-relevance, valid citations, answers citing a relevant passage, **correct refusals** on the
-questions with no answer, and **false refusals** on the ones with an answer. The concepts and
-formulas are in [`EVALS.md`](EVALS.md), sections 6 and 9.
+completeness, valid citations, answers citing a relevant passage, **correct refusals** on the
+questions with no answer, **false refusals** on the ones with an answer, and partial refusals.
+The concepts are in [`EVALS.md`](EVALS.md), sections 6 and 9.
 
 ### Alternatives
 

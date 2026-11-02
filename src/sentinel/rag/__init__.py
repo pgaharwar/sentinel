@@ -10,7 +10,7 @@
 7. generate.py answer only from the passages, citing each as [1], [2]
 8. evaluate.py score retrieval on a golden set (golden/): hit@5, MRR, recall, nDCG, per stage
    evaluate_answers.py  run the pipeline on the golden set and score the answers
-   judge.py      the LLM judge: claims per sentence, relevance, refusal
+   judges.py     specialized LLM judges: claims and their support; question parts covered
 
 Each step can be run on its own from the command line (`sentinel rag ...`) and writes output
 you can open, so you can see what every stage does to the data.

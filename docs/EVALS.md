@@ -97,7 +97,7 @@ cases; the offline eval stops them from coming back.
 | Unit and DB tests (fake models) | correctness of code | code | built (`make check`, CI) |
 | `make smoke` | smoke test, end-to-end | none (you read it) | built |
 | `make rag-eval`: hit@5, MRR, recall@5, precision@5, nDCG@5, found-in-20 per stage | offline, retrieval, reference-based | code (evidence phrases) | built |
-| `make rag-eval-answers`: key facts, faithfulness, relevance, citations, refusals | offline, end-to-end | code + LLM judge (strong tier) | built (judge not yet calibrated: gap G19) |
+| `make rag-eval-answers`: key facts, faithfulness, completeness, citations, full and partial refusals | offline, end-to-end | code + specialized LLM judges | built (judges not yet calibrated: gap G19) |
 | RAGAS cross-check: a second judge on the same answers, with agreement | offline, end-to-end | framework | next |
 | Agent: right tools, rounds, errors | offline, end-to-end | code | planned |
 | Per-request scores (citations, faithfulness on a sample, cost, latency) | online, reference-free | code + LLM judge | planned |
@@ -312,11 +312,12 @@ for three reasons:
 - **Weaker models** handled one long, two-part task less reliably than two short ones.
 - **Reuse:** the same claim list can feed faithfulness and answer correctness.
 
-With current models, one call is the sensible default for short answers like Sentinel's (two
-to five claims). Two guards keep it honest: require every sentence of the answer to be covered
-by at least one claim (code can check that the claims account for each sentence), and
-calibrate the judge against human labels (section 9). Split into two calls if calibration shows
-the single call is lenient.
+One call is the cheaper option, and with current models it works for short answers if you
+guard it: require every sentence to be accounted for, and calibrate against human labels.
+**Sentinel uses two calls**, for independence: a fast-tier call extracts the claims from
+code-numbered sentences without seeing the passages, and a strong-tier call verifies them
+against the passages. Extraction is mechanical and cheap; the passages are read once, by the
+verifier.
 
 > Answer: "NVIDIA made about $60 million in H20 revenue [1], and the US government takes 15%
 > of it [2]."
@@ -336,6 +337,22 @@ discusses export controls at length [1]."). Two common methods:
 - A judge rates it directly (0 to 1, or a rubric).
 - RAGAS "response relevancy": a model writes a few questions that the *answer* would answer;
   the score is the average embedding similarity between those and the real question.
+
+### Completeness: every part of the question
+
+A question can have several parts ("what did the restrictions cost, *and* how much did the
+licenses bring in?"). An answer that handles one part well can still be incomplete, and a
+single relevance score hides that. **Question decomposition** makes it measurable:
+
+1. Split the question into the parts a full answer must cover, **without seeing the answer**
+   (so the parts can't be bent to fit it).
+2. For each part, judge the answer: answered, partly, ignored, or "says the documents don't
+   contain it".
+3. Completeness = share of parts covered (partly counts half).
+
+It also gives **partial refusals**: for a question the documents can only half answer, the
+right answer covers one part and says the other isn't there. Sentinel's golden set has such a
+question. Answer relevance is the one-part special case.
 
 ### Answer correctness (reference-based)
 
@@ -417,7 +434,15 @@ can be wrong, so it needs the same care as the system it judges.
 ### Designing the judge prompt
 
 - **One criterion per judge.** "Is this claim supported by the passage?" beats "rate this
-  answer's quality".
+  answer's quality". Criteria in one prompt contaminate each other: a judge that has just read
+  the passages rates relevance by "matches the passages", and confuses a partial answer with a
+  refusal. Separate judges can also be calibrated, swapped and reused on their own (a cheap
+  refusal judge makes a good in-request guardrail).
+- **Blind preparation steps.** When judging needs preparation (claims to check, parts to
+  cover), do it in a separate call that can't see what will be judged against: claims without
+  the passages, question parts without the answer.
+- **Code checks the bookkeeping.** Number the inputs (sentences, claims, parts) and verify
+  every one comes back; treat anything unverified as a failure, not a pass.
 - **Binary or a small scale with written anchors.** Yes/no, or 0/1/2 with a sentence for each
   level. A 1-to-10 scale without anchors drifts and produces ties (Sentinel's reranker gives
   many 10s, which caused the one miss in the first eval run).
@@ -425,6 +450,18 @@ can be wrong, so it needs the same care as the system it judges.
   judgments, and you can read why.
 - **Give it what it needs:** the passages for faithfulness, the reference for correctness.
 - **Structured output** (JSON with `reason` and `verdict`), so parsing never guesses.
+
+### Specialized judges vs a jury
+
+Two different ideas, both called "multiple judges":
+
+- **Specialized judges:** several judges, each checking a *different* criterion (faithfulness,
+  completeness, refusal). Better focus and calibration per criterion. Sentinel's answer eval
+  works this way.
+- **A jury (panel):** several judges, often different models, checking the *same* criterion,
+  with a majority vote. Reduces one model's quirks and self-preference; costs two to three
+  times as much. Used for high-stakes evals, or to find the cases worth hand-labelling (where
+  the jurors disagree).
 
 ### Known biases
 
@@ -476,7 +513,7 @@ request, to block or correct a response before the user sees it.
 | Tool errors, empty retrieval, refusals | code | free | every request |
 | Latency, tokens, cost | code | free | every request |
 | Best reranker grade (context relevance signal: ≤ 5 means probably not in the filing) | already computed | free | every filings request |
-| Faithfulness, answer relevance | LLM judge | about one answer call (it re-reads the passages) | every request at low traffic; a **sample** at scale |
+| Faithfulness, completeness | LLM judges | about one answer call (only the claim verifier reads the passages; the other calls are small) | every request at low traffic; a **sample** at scale |
 | User feedback (thumbs, corrections) | the user | free | when given |
 
 **Why sample: statistics, not per-call cost.** Online evals *measure a rate* ("what share of
@@ -613,9 +650,10 @@ Built by hand first (to learn what the numbers mean), one small PR at a time:
    with every stored chunk containing the evidence counted as relevant, and questions whose
    evidence is in no stored chunk flagged instead of scored.
 2. ~~**Answer quality**~~ (built): `make rag-eval-answers` runs `retrieve()` and `generate()` on
-   each golden question; code checks key facts and citations; one strong-tier judge call
-   returns claims per numbered sentence (faithfulness), relevance and refusal. Next: a RAGAS
-   cross-check on the same answers, and hand labels to calibrate the judge (gap G19).
+   each golden question; code checks key facts and citations; specialized judges (`judges.py`)
+   check faithfulness (claims extracted blind, then verified) and completeness and refusal
+   (question split blind, then each part checked). Next: a RAGAS cross-check on the same
+   answers, and hand labels to calibrate the judges (gap G19).
 3. **Agent trajectories** (offline, code): cases gain expected tools; run the agent and score
    tool selection, rounds, errors and cost.
 4. **Per-request evals** (online): free checks on every request (citations, tool errors,
@@ -669,6 +707,11 @@ Built by hand first (to learn what the numbers mean), one small PR at a time:
 | Tool-call accuracy | Right tools with the right arguments |
 | LLM as judge | A model scoring outputs against a criterion |
 | Rubric | Written criteria and anchors for each score level |
+| Specialized judges | Several judges, each checking a different criterion with its own prompt |
+| Jury (panel of judges) | Several judges, often different models, voting on the same criterion |
+| Question decomposition | Splitting a question into the parts a complete answer must cover |
+| Completeness | Share of the question's parts the answer covers |
+| Partial refusal | Answering the parts the documents cover and saying the rest isn't there |
 | Pairwise comparison | A judge picks the better of two outputs, instead of scoring each |
 | Position / verbosity / self-preference bias | Judge biases toward an option's place, length, or its own model's style |
 | Calibration | Checking a judge against human labels before trusting it |
