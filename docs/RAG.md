@@ -787,15 +787,27 @@ Retrieval evaluation, in `src/sentinel/rag/evaluate.py`:
 - **The questions are reworded**, not copied from the filing ("What import duty applies to
   H200 chips..." for "a 25% tariff upon importation"), so they test meaning, not just
   matching words.
-- **`evaluate_case()`** runs search and reranks *all* 20 candidates, then records the rank of
-  the first relevant passage in each list: vector, keyword, fused and reranked.
-- **The metrics**, over the questions that have an answer:
-  - **hit@5:** the share with a relevant passage in the top 5, which is what the answer model
-    reads;
-  - **MRR** (mean reciprocal rank): the average of 1/rank (1 for first place, 0.5 for second, 0
-    if missing), which rewards putting the answer *first*;
-  - **found in 20:** whether search returned it among the candidates at all. This is the
-    reranker's ceiling: it can reorder candidates, never add one.
+- **`evaluate_case()`** runs search and reranks *all* 20 candidates, then marks which passages
+  are relevant in each list: vector, keyword, fused and reranked.
+- **`relevant_chunk_ids()`** finds every stored chunk containing the evidence (`rel` in the
+  output), ranked or not. The H20 revenue sentence is in three sections, so its `rel` is 3.
+  Recall and nDCG need this total; hit@5 and MRR don't.
+- **The metrics** (formulas and worked examples in [`EVALS.md`](EVALS.md#5-retrieval-metrics)):
+  - **hit@5:** the share of questions with a relevant passage in the top 5, which is what the
+    answer model reads;
+  - **MRR** (mean reciprocal rank): the average of 1/rank of the first relevant passage (1 for
+    first place, 0.5 for second, 0 if missing), which rewards putting the answer *first*;
+  - **recall@5:** the share of *all* relevant passages that made the top 5;
+  - **precision@5:** the share of the top 5 that is relevant. With only one relevant passage
+    the best possible is 20%, so read it next to `rel`;
+  - **nDCG@5:** every relevant passage counts, each discounted by its rank (1 / log2(rank + 1)),
+    divided by the score of the best possible order;
+  - **found in 20:** whether search returned a relevant passage among the candidates at all.
+    This is the reranker's ceiling: it can reorder candidates, never add one.
+- **Which questions are scored:** those with evidence that at least one stored chunk contains.
+  If no stored chunk contains a question's evidence, no search could ever find it: the phrase
+  is wrong or the filing changed. Such a row is flagged `(! evidence is in no stored chunk)` and
+  left out of the averages instead of counting as a retrieval miss.
 - **Questions with no answer** report the reranker's best grade. A low best grade (5 or less)
   means the pipeline correctly found nothing; a 10 would mean it "found" an answer that isn't
   there.
@@ -806,13 +818,19 @@ Retrieval evaluation, in `src/sentinel/rag/evaluate.py`:
 make rag-eval          # 14 questions: about 280 reranker calls, roughly a minute, a few cents
 ```
 
+It first checks that every ticker in the golden set has chunks embedded with the configured
+model, and stops with "store them first" if not. Otherwise an empty table would produce 14 rows
+of `- - - -`, which reads like retrieval failing completely rather than a missing `rag-store`.
+
 ```text
-rank of the first passage with the evidence (- = not among the 20 candidates)
-vector  words  fused rerank grade  question
-    #?     #?     #?     #?     ?  How much revenue did NVIDIA make from H20 under the export...
-    #?      -     #?     #?     ?  What import duty applies to H200 chips shipped to China...
-...      (- means not among the 20 candidates)
-stage     hit@5    MRR  found in 20
+rank of the first passage with the evidence (- = not among the 20 candidates);
+rel = stored chunks that contain the evidence
+vector  words  fused rerank grade rel  question
+    #?     #?     #?     #?     ?   ?  How much revenue did NVIDIA make from H20 under the export...
+    #?      -     #?     #?     ?   ?  What import duty applies to H200 chips shipped to China...
+...
+scored over ? questions (with evidence in a stored chunk)
+stage     hit@5    MRR  recall@5  prec@5  nDCG@5  found in 20
 vector      ...
 keyword     ...
 fused       ...
@@ -821,7 +839,10 @@ reranked    ...
 
 The layout only: your run fills in the real ranks and scores. How to read it:
 
-- **reranked vs fused**, in hit@5 and MRR: what the reranker buys for its 20 calls per question.
+- **reranked vs fused**, in hit@5, MRR and nDCG: what the reranker buys for its 20 calls per
+  question. nDCG separates "one copy first" from "all copies near the top".
+- **recall@5 below hit@5:** the answer was found, but its other copies (`rel` > 1) weren't; that
+  matters for questions whose answer needs several passages.
 - **found in 20** below 100%: answers lost before reranking. Raise `CANDIDATES` or improve search.
 - **vector vs keyword:** which questions each one finds alone; fused should be at least as good
   as the better of the two.
@@ -832,6 +853,103 @@ A 14-question set is a smoke test, not a benchmark: one question is 8% of hit@5.
 as you find interesting ones (the evidence must be copied exactly from the filing), and keep
 some that the filing can't answer.
 
+### Part 2: evaluating the answers
+
+`make rag-eval` measures retrieval. `make rag-eval-answers` runs the **whole pipeline** on every
+golden question (`retrieve()`, then `generate()`) and scores what the model wrote. Code checks
+what code can; specialized LLM judges check what needs reading:
+
+| Column | Judged by | What it means |
+| --- | --- | --- |
+| `facts` | code | the question's key `facts` appear in the answer (`yes` / `NO`; `-` when it has none) |
+| `faith` | judges | faithfulness: the share of the answer's claims a passage supports |
+| `parts` | judges | completeness: the share of the question's parts the answer covers (partly = half) |
+| `cites` | code | `relevant` (a cited passage holds the evidence), `other`, `none`, `INVALID` (cites a passage that doesn't exist) |
+| `refused` | judges | the answer says the filings don't contain it: for every part (`yes`), some (`partly`) or none (`no`); `!` when a full refusal is wrong |
+
+Under a row: each **unsupported claim**, and for multi-part questions each **part** with its
+status, so you see *why* a score dropped.
+
+**Key facts** live in the golden set next to the evidence: `"facts": ["71.1%", "75.0% | 75%"]`
+(all must appear; ` | ` separates accepted spellings). Only exact facts get them (figures,
+dates, names); explanation questions are judged on faithfulness and completeness. The set also
+has a **two-part question** and a **half-answerable one** (H20 revenue, plus a forecast the
+filing doesn't give), where the right answer is a partial refusal.
+
+**The judges** (`rag/judges.py`): one criterion each, and a blind preparation step for each
+pipeline, so no judge sets up the task it then grades:
+
+| Pipeline | Round 1 (fast tier, blind) | Round 2 (strong tier) |
+| --- | --- | --- |
+| Faithfulness | `extract_claims()`: the claims in each code-numbered sentence, **without the passages** | `verify_claims()`: each claim against the passages |
+| Completeness and refusal | the parts of the question, **without the answer**: from the golden set (`"parts": [...]`, required), or `split_question()` for live questions | `check_parts()`: each part answered, partly, ignored or "not in the filings" |
+
+- **Why blind preparation:** a judge that picks the claims while reading the passages can draw
+  claim boundaries around a problem; parts chosen after reading the answer can be bent to fit
+  it. Fixing them first keeps the second step honest.
+- **Why pinned parts:** a question has 1 to n parts, and a model may split it into 2 on one run
+  and 3 on the next, which would move completeness with no change in the answer. In the eval,
+  the parts come from the golden set, so every run judges the same parts.
+- **Every golden question lists its parts**, one-part questions included; `rag eval-answers`
+  refuses to run if any is missing. A missing list would otherwise silently mean "one part",
+  and a multi-part question phrased without "and" would slip through. To add questions:
+
+  ```bash
+  make rag-golden-parts          # the same splitter drafts parts for questions without them
+  git diff                       # review: fix any part that's wrong, then commit
+  ```
+
+  It runs on your machine, not in Docker, because it edits the golden set in `src/`. So the
+  offline parts are the live splitter's output, checked by a person and frozen; every
+  correction you make in review is an example of the splitter being wrong, useful for
+  calibrating it (gap G19).
+- **Code checks the judges' bookkeeping:** every sentence, claim and part must come back; what
+  a judge leaves out is reported ("a judge skipped") and an unverified claim counts as
+  unsupported.
+- **Four calls per answer, in two parallel rounds.** The fast tier does the mechanical steps;
+  the strong tier does the judging, because a judge must be at least as capable as the
+  fast-tier model it grades.
+- **Not calibrated yet** (gap G19): until their verdicts are compared with hand labels, read
+  the scores as strong hints, and read the printed claims and parts yourself.
+
+```bash
+make rag-eval-answers   # per question: search, 20 reranker calls, the answer, 4 judge calls
+```
+
+**A second judge.** Each run is saved to `.data/evals/answers-<set>-<time>.json`. `make
+rag-crosscheck` (run locally; DeepEval is a dev dependency) re-scores the saved answers with
+DeepEval's faithfulness and answer relevancy, on the same strong-tier model, and lists the
+questions where the two judges disagree: the ones to label by hand first. DeepEval makes about
+seven strong-model calls per answer, so it checks four answers at a time and prints how long
+it took. Why DeepEval and not
+RAGAS, and what that costs: [`EVALS.md`](EVALS.md), section 12.
+
+**Calibrating the judge with hand labels** (`rag/labels.py`). Two judges agreeing doesn't make
+them right; a person's verdicts are the reference. Every saved run lists each answer's claims
+with our verifier's verdict, and:
+
+```bash
+make rag-label        # shows each answer and its passages; y / n per claim, optional note
+make rag-calibrate    # re-judges the labelled claims with the current verifier; agreement, kappa
+```
+
+- **Per claim, our verifier's unit.** Answers where our judge found an unsupported claim come
+  first; `q` stops, and the next session continues with what's left.
+- **Self-contained labels.** Each label is saved with its answer and passages in
+  `src/sentinel/rag/golden/labels/<set>.json` (committed, unlike the runs in `.data/`), so
+  `rag-calibrate` can re-test any new verifier prompt or model on them without regenerating
+  answers.
+- **Two kinds of mistake** are reported apart: **missed** (the judge let an unsupported claim
+  through: the dangerous one) and **too strict** (it rejected a supported claim).
+- Both run locally: labelling is interactive and writes into `src/`.
+
+Concepts: [`EVALS.md`](EVALS.md), section 9 ("Trusting the judge: calibration").
+
+The summary reports: correct (key facts), mean faithfulness and fully faithful answers, mean
+completeness, valid citations, answers citing a relevant passage, **correct refusals** on the
+questions with no answer, **false refusals** on the ones with an answer, and partial refusals.
+The concepts are in [`EVALS.md`](EVALS.md), sections 6 and 9.
+
 ### Alternatives
 
 - **Frameworks:** RAGAS, DeepEval and TruLens compute retrieval metrics plus LLM-judged ones
@@ -840,8 +958,8 @@ some that the filing can't answer.
 - **Labelled chunks or sections** instead of phrases: more precise, but tied to one chunking.
 - **Model-generated golden sets:** have a model write questions from random chunks. Fast and
   large, but the questions tend to copy the chunk's wording, which flatters keyword search.
-- **nDCG / recall@k with several relevant passages per question:** finer-grained when many
-  passages are partly relevant.
+- **Graded relevance:** label passages 2 / 1 / 0 (answers, related, unrelated) instead of yes /
+  no, so nDCG can also reward "related" passages; more labelling work.
 
 ## Glossary
 

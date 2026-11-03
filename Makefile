@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup env up down logs ps check lint fmt typecheck test smoke config rag-load rag-split rag-embed rag-similar rag-store rag-db rag-search rag-rerank rag-answer rag-eval agent-eval psql
+.PHONY: help setup env up down logs ps check lint fmt typecheck test smoke config rag-load rag-split rag-embed rag-similar rag-store rag-db rag-search rag-rerank rag-answer rag-eval rag-eval-answers rag-golden-parts rag-crosscheck rag-label rag-calibrate agent-eval psql
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -78,6 +78,25 @@ rag-answer: ## RAG step 7: answer from the filings with citations, e.g. make rag
 
 rag-eval: ## RAG step 8: score search and rerank on a golden set, e.g. make rag-eval (or GOLDEN=nvda_10k)
 	docker compose exec app sentinel rag eval $(or $(GOLDEN),nvda_10k)
+
+rag-eval-answers: ## RAG step 8, part 2: answer the golden set and judge the answers (strong tier)
+	docker compose exec app sentinel rag eval-answers $(or $(GOLDEN),nvda_10k)
+
+# Runs on your machine, not in Docker: it edits the golden set in src/ for you to review.
+rag-golden-parts: ## Draft missing question parts in a golden set (review the git diff after)
+	uv run sentinel rag golden-parts $(or $(GOLDEN),nvda_10k)
+
+# Runs on your machine: DeepEval is a dev dependency, not in the app image. Reads .data/evals/.
+rag-crosscheck: ## Re-score the last `rag-eval-answers` run with a second judge (DeepEval)
+	uv run sentinel rag crosscheck $(RUN)
+
+# Runs on your machine: interactive, and writes the labels into src/ for you to review and commit.
+rag-label: ## Label the claims of the last `rag-eval-answers` run by hand (interactive)
+	uv run sentinel rag label $(RUN)
+
+# Runs on your machine, where the labels are: the app image has the labels from its last build.
+rag-calibrate: ## Measure the faithfulness judge against the hand labels (agreement, kappa)
+	uv run sentinel rag calibrate $(or $(GOLDEN),nvda_10k)
 
 agent-eval: ## Score the agent's tool choice, rounds and errors on its golden set
 	docker compose exec app sentinel agent eval $(or $(GOLDEN),agent)

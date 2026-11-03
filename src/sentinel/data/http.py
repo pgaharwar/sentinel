@@ -87,6 +87,7 @@ async def _get(
     raise DataSourceError(f"{source} is unavailable right now ({problem})")
 
 
+# GAP G12: each process has its own in-memory cache; nothing is shared (docs/GAPS.md).
 class TTLCache:
     """In-memory cache: key -> value, each entry expiring after `ttl_s` seconds."""
 

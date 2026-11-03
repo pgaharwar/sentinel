@@ -74,9 +74,15 @@ async def generate(question: str, hits: list[Hit], settings: Settings) -> Answer
     )
 
 
+# GAP G5: passages are plain text in the prompt, not marked as untrusted data.
 def format_passages(hits: list[Hit]) -> str:
     """Number the passages and label each with its source, as the model will see them."""
-    return "\n\n".join(f"[{n}] {source_label(hit)}\n{hit.text}" for n, hit in enumerate(hits, 1))
+    return number_passages([(source_label(hit), hit.text) for hit in hits])
+
+
+def number_passages(passages: list[tuple[str, str]]) -> str:
+    """'[n] source' then the text, for (source, text) pairs: also used for saved passages."""
+    return "\n\n".join(f"[{n}] {source}\n{text}" for n, (source, text) in enumerate(passages, 1))
 
 
 def source_label(hit: Hit) -> str:

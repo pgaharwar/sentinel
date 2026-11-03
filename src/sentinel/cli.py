@@ -14,6 +14,11 @@ sections), prints what it found and saves the result under ``.data/filings/``.
 ``sentinel rag rerank "question"`` runs step 6: search for 20 candidates, then a model grades each.
 ``sentinel rag answer "question"`` runs step 7: retrieve the best passages and answer from them.
 ``sentinel rag eval`` runs step 8: the golden questions through search and rerank, scored.
+``sentinel rag eval-answers`` runs the whole pipeline on them and scores the answers (LLM judges).
+``sentinel rag golden-parts`` drafts the missing question parts in a golden set, for review.
+``sentinel rag crosscheck`` re-scores the last saved answer run with a second judge (DeepEval).
+``sentinel rag label`` asks you, claim by claim, whether the passages support it (hand labels);
+``sentinel rag calibrate`` measures the faithfulness judge against those labels.
 ``sentinel agent eval`` runs the agent's golden questions and scores tools, rounds and errors.
 Quotes around the question are optional: ``sentinel rag search export controls`` works too.
 """
@@ -50,7 +55,10 @@ from sentinel.observability import (
 )
 from sentinel.rag import embed as rag_embed
 from sentinel.rag import evaluate as rag_eval
+from sentinel.rag import evaluate_answers as rag_eval_answers
 from sentinel.rag import generate as rag_generate
+from sentinel.rag import judges as rag_judges
+from sentinel.rag import labels as rag_labels
 from sentinel.rag import load as rag_load
 from sentinel.rag import rerank as rag_rerank
 from sentinel.rag import retrieve as rag_retrieve
@@ -444,38 +452,381 @@ async def _rag_eval(golden: str) -> int:
         print(f"Can't reach Postgres at {where}: is the stack up (`make up`)?", file=sys.stderr)
         return 1
 
-    answerable = sum(1 for case in cases if case.evidence)
-    print(f"golden set: {golden} ({len(cases)} questions, {answerable} with an answer)")
-    print(f"embedding:  {settings.embedding_model}   reranker: {settings.fast_model}\n")
-    print("rank of the first passage with the evidence (- = not among the 20 candidates)")
-    print(f"{'vector':>6} {'words':>6} {'fused':>6} {'rerank':>6} {'grade':>5}  question")
-
-    started = time.perf_counter()
-    results = []
     async with conn:
-        await rag_store.create_schema(conn)
+        # Without stored chunks every row would be "- - - -", which looks like retrieval
+        # failing, not like a missing setup step. Stop and say what to store.
+        missing = await rag_eval.missing_tickers(conn, cases, settings.embedding_model)
+        if missing:
+            print(
+                f"Nothing to evaluate: no chunks for {', '.join(missing)} embedded with "
+                f"{settings.embedding_model}. Store them first: make rag-store T={missing[0]}",
+                file=sys.stderr,
+            )
+            return 1
+
+        answerable = sum(1 for case in cases if case.evidence)
+        print(f"golden set: {golden} ({len(cases)} questions, {answerable} with an answer)")
+        print(f"embedding:  {settings.embedding_model}   reranker: {settings.fast_model}\n")
+        print("rank of the first passage with the evidence (- = not among the 20 candidates);")
+        print("rel = stored chunks that contain the evidence")
+        print(
+            f"{'vector':>6} {'words':>6} {'fused':>6} {'rerank':>6} {'grade':>5} {'rel':>3}"
+            "  question"
+        )
+
+        started = time.perf_counter()
+        results = []
         for case in cases:  # one at a time: each already makes 20 reranker calls at once
             result = await rag_eval.evaluate_case(conn, case, settings)
             results.append(result)
-            ranks = [f"#{r}" if r else "-" for r in result.ranks.values()]
-            note = "" if case.evidence else "  (no answer in the filing)"
+            ranks = [f"#{r}" if (r := result.rank(stage)) else "-" for stage in rag_eval.STAGES]
+            note = ""
+            if not case.evidence:
+                note = "  (no answer in the filing)"
+            elif not result.total_relevant:
+                note = "  (! evidence is in no stored chunk: check the phrase)"
             print(
                 f"{ranks[0]:>6} {ranks[1]:>6} {ranks[2]:>6} {ranks[3]:>6} "
-                f"{result.best_grade:5.0f}  {case.question[:70]}{note}"
+                f"{result.best_grade:5.0f} {result.total_relevant:3}  {case.question[:64]}{note}"
             )
     seconds = time.perf_counter() - started
 
-    print(f"\n{'stage':8}  hit@{rag_eval.TOP}    MRR  found in {rag_rerank.CANDIDATES}")
+    k, n = rag_eval.TOP, rag_rerank.CANDIDATES
+    print(
+        f"\nscored over {len(rag_eval.scored(results))} questions (with evidence in a stored chunk)"
+    )
+    print(
+        f"{'stage':8}  {f'hit@{k}':>5}  {'MRR':>5}  {f'recall@{k}':>8}  {f'prec@{k}':>6}  "
+        f"{f'nDCG@{k}':>6}  found in {n}"
+    )
     for stage in rag_eval.STAGES:
-        hit = rag_eval.hit_rate(results, stage)
-        mrr = rag_eval.mean_reciprocal_rank(results, stage)
-        found = rag_eval.hit_rate(results, stage, k=rag_rerank.CANDIDATES)
-        print(f"{stage:8}  {hit:5.0%}  {mrr:5.2f}  {found:10.0%}")
+        print(
+            f"{stage:8}  {rag_eval.hit_rate(results, stage):5.0%}  "
+            f"{rag_eval.mean_reciprocal_rank(results, stage):5.2f}  "
+            f"{rag_eval.recall_at(results, stage):8.0%}  "
+            f"{rag_eval.precision_at(results, stage):6.0%}  "
+            f"{rag_eval.ndcg_at(results, stage):6.2f}  "
+            f"{rag_eval.hit_rate(results, stage, k=n):11.0%}"
+        )
     no_answer = [f"{r.best_grade:.0f}" for r in results if not r.case.evidence]
     if no_answer:
         print(f"\nbest grade for questions the filing can't answer: {', '.join(no_answer)}")
     print(f"{len(cases)} questions in {seconds:.0f} s")
     return 0
+
+
+async def _rag_eval_answers(golden: str) -> int:
+    settings = get_settings()
+    path = rag_eval.GOLDEN_DIR / f"{golden}.json"
+    if not path.exists():
+        names = ", ".join(sorted(p.stem for p in rag_eval.GOLDEN_DIR.glob("*.json")))
+        print(f"No golden set {golden!r}. Available: {names}", file=sys.stderr)
+        return 1
+    cases = rag_eval.load_cases(path)
+    no_parts = [case for case in cases if not case.parts]
+    if no_parts:
+        print(
+            f"{len(no_parts)} questions in {golden} have no parts, e.g. "
+            f"{no_parts[0].question!r}. Draft them with `make rag-golden-parts GOLDEN={golden}`, "
+            "review the diff, then run this again.",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        conn = await rag_store.connect(settings.database_url)
+    except psycopg.OperationalError:
+        where = _where(settings.database_url)
+        print(f"Can't reach Postgres at {where}: is the stack up (`make up`)?", file=sys.stderr)
+        return 1
+
+    async with conn:
+        missing = await rag_eval.missing_tickers(conn, cases, settings.embedding_model)
+        if missing:
+            print(
+                f"Nothing to evaluate: no chunks for {', '.join(missing)} embedded with "
+                f"{settings.embedding_model}. Store them first: make rag-store T={missing[0]}",
+                file=sys.stderr,
+            )
+            return 1
+
+        print(f"golden set: {golden} ({len(cases)} questions)")
+        print(
+            f"answers:    {settings.fast_model}   "
+            f"judges: {settings.fast_model} (prepare), {settings.strong_model} (judge)\n"
+        )
+        print("facts = key facts present; faith = share of claims the passages support;")
+        print("parts = share of the question's parts covered; cites = citations;")
+        print("refused = said the filings don't contain it (yes / partly / no)")
+        print(f"{'facts':>5} {'faith':>5} {'parts':>5} {'cites':>8} {'refused':>8}  question")
+
+        started = time.perf_counter()
+        results = []
+        for case in cases:  # one at a time: search, 20 reranker calls, answer, 4 judge calls
+            result = await rag_eval_answers.evaluate_answer(conn, case, settings)
+            results.append(result)
+            _print_answer_row(result)
+    seconds = time.perf_counter() - started
+    _print_answer_summary(results)
+    print(f"{len(cases)} questions in {seconds:.0f} s")
+    saved = rag_eval_answers.save_results(results, golden, settings)
+    print(f"saved to {saved} (`make rag-crosscheck` scores it with a second judge)")
+    return 0
+
+
+async def _rag_golden_parts(golden: str) -> int:
+    """Draft the parts of every golden question that has none, and write them into the file."""
+    settings = get_settings()
+    path = rag_eval.GOLDEN_DIR / f"{golden}.json"
+    if not path.exists():
+        names = ", ".join(sorted(p.stem for p in rag_eval.GOLDEN_DIR.glob("*.json")))
+        print(f"No golden set {golden!r}. Available: {names}", file=sys.stderr)
+        return 1
+    cases = rag_eval.load_cases(path)
+    todo = [case for case in cases if not case.parts]
+    if not todo:
+        print(f"Every question in {golden} already has parts. Nothing to do.")
+        return 0
+
+    print(f"Drafting parts for {len(todo)} of {len(cases)} questions with {settings.fast_model}:\n")
+    for case in todo:  # one at a time: a handful of small calls, and readable output
+        case.parts = await rag_judges.split_question(case.question, settings)
+        print(f"  {case.question}")
+        for part in case.parts:
+            print(f"    - {part}")
+    rag_eval.save_cases(path, cases)
+    print(f"\nWritten to {path}. Review the diff (git diff), fix any part that's wrong, commit.")
+    return 0
+
+
+async def _rag_crosscheck(run_file: str | None) -> int:
+    """Score a saved `rag eval-answers` run with DeepEval and show where the judges disagree."""
+    try:
+        from sentinel.rag import crosscheck  # DeepEval is a dev dependency: not in the app image
+    except ImportError:
+        print("DeepEval isn't installed here. Run it locally: make rag-crosscheck", file=sys.stderr)
+        return 1
+    settings = get_settings()
+    path = Path(run_file) if run_file else rag_eval_answers.latest_run(settings.data_dir / "evals")
+    if path is None or not path.exists():
+        print("No saved answer run: run `make rag-eval-answers` first.", file=sys.stderr)
+        return 1
+    run = rag_eval_answers.load_run(path)
+    rows = run["results"]
+    print(f"run:          {path} ({len(rows)} answers, our judge: {run['judge_model']})")
+    print(f"second judge: DeepEval (faithfulness, answer relevancy) on {settings.strong_model}\n")
+
+    judge = crosscheck.SentinelJudge(settings)
+    started = time.perf_counter()
+    comparisons = await crosscheck.compare_all(
+        rows,
+        judge,
+        on_done=lambda n: print(f"  checked {n}/{len(rows)}", end="\r", file=sys.stderr),
+    )
+    seconds = time.perf_counter() - started
+    print(f"{'faithful: ours / deepeval':>27}   {'relevant: ours / deepeval':>27}   question")
+    for comparison in comparisons:
+        _print_crosscheck_row(comparison)
+    _print_crosscheck_summary(comparisons)
+    print(f"{len(rows)} answers in {seconds:.0f} s ({crosscheck.CONCURRENCY} at a time)")
+    return 0
+
+
+LABEL_HELP = """For each claim: do the passages support it, by your own reading?
+Our verifier's rule: a passage states it or it follows directly; a wrong figure or period, or
+certainty the filing doesn't have ("will" for "may"), is not supported. Where you'd draw the
+line differently, label it your way and say why in a note: those notes tune the prompt.
+  y  supported      n  not supported      s  skip      q  quit (labels so far are saved)
+A note goes after y or n:  n hedge turned into a fact"""
+
+
+def _rag_label(run_file: str | None) -> int:
+    """Ask a person, claim by claim, whether the passages support it; save each verdict."""
+    settings = get_settings()
+    path = Path(run_file) if run_file else rag_eval_answers.latest_run(settings.data_dir / "evals")
+    if path is None or not path.exists():
+        print("No saved answer run: run `make rag-eval-answers` first.", file=sys.stderr)
+        return 1
+    run = rag_eval_answers.load_run(path)
+    if not any("claims" in row for row in run["results"]):
+        print(
+            f"{path.name} has no claim list (saved before labelling existed): "
+            "run `make rag-eval-answers` again.",
+            file=sys.stderr,
+        )
+        return 1
+    labels_file = rag_labels.labels_path(run["golden"])
+    labels = rag_labels.load_labels(labels_file)
+    todo = rag_labels.to_label(run, labels)
+    print(f"run:    {path}")
+    print(f"labels: {labels_file} ({sum(len(a.claims) for a in labels)} so far)\n")
+    if not todo:
+        print("Every claim in this run is labelled.")
+        return 0
+
+    print(LABEL_HELP)
+    added = 0
+    shown: dict[str, Any] | None = None
+    for n, item in enumerate(todo, start=1):
+        if item.row is not shown:  # a new answer: show it and its passages once
+            _print_for_labelling(item.row)
+            shown = item.row
+        judge = "supported" if item.judge_supported else "UNSUPPORTED"
+        print(f"\nclaim {n}/{len(todo)} (our judge: {judge}): {item.claim}")
+        key, note = _ask_label()
+        if key == "q":
+            break
+        if key == "s":
+            continue
+        rag_labels.add_label(labels, item, path.name, key == "y", note)
+        rag_labels.save_labels(labels_file, labels)  # after every label: quitting loses nothing
+        added += 1
+    print(
+        f"\n{added} new labels in {labels_file}. Review them (git diff), then: make rag-calibrate"
+    )
+    return 0
+
+
+def _print_for_labelling(row: dict[str, Any]) -> None:
+    passages = rag_generate.number_passages([(p["source"], p["text"]) for p in row["passages"]])
+    print(f"\n{'=' * 100}\nQUESTION: {row['question']}\n\nANSWER:\n{row['answer']}\n")
+    print(f"PASSAGES:\n{passages or '(none)'}\n{'-' * 100}")
+
+
+def _ask_label() -> tuple[str, str]:
+    """("y" | "n" | "s" | "q", note). End of input counts as quit."""
+    while True:
+        try:
+            reply = input("y / n / s / q > ").strip()
+        except EOFError:
+            return "q", ""
+        key, _, note = reply.partition(" ")
+        if key in ("y", "n", "s", "q"):
+            return key, note.strip()
+        print("Type y, n, s or q (and an optional note after y or n).")
+
+
+async def _rag_calibrate(golden: str) -> int:
+    """Re-judge every hand-labelled claim with the current verifier and compare with the labels."""
+    settings = get_settings()
+    path = rag_labels.labels_path(golden)
+    labels = rag_labels.load_labels(path)
+    if not labels:
+        print(f"No labels in {path}: label a run first (make rag-label).", file=sys.stderr)
+        return 1
+    count = sum(len(answer.claims) for answer in labels)
+    print(f"labels:   {path} ({count} claims in {len(labels)} answers)")
+    print(f"verifier: {settings.strong_model}, current prompt (judges.py VERIFY_PROMPT)\n")
+
+    verdicts = await rag_labels.rejudge(labels, settings)
+    differ = [v for v in verdicts if v.judge_supported != v.claim.supported]
+    if differ:
+        print("where the judge and your labels differ:")
+    for v in differ:
+        kind = "missed" if v.judge_supported else "too strict"
+        note = f"  (your note: {v.claim.note})" if v.claim.note else ""
+        print(f"  {kind:<10}  {v.claim.claim}{note}")
+
+    agreement = rag_labels.Agreement.count(verdicts)
+    rate, kappa = agreement.rate(), agreement.kappa()
+    agreed = f"{agreement.both_yes + agreement.both_no}/{agreement.total()}"
+    rate_text = "" if rate is None else f"  {rate:.0%}"
+    kappa_text = "-" if kappa is None else f"{kappa:.2f}"
+    print()
+    print(f"labelled claims            {agreement.total()}")
+    print(f"agreement                  {agreed}{rate_text}")
+    print(f"Cohen's kappa              {kappa_text}  (above about 0.6: good)")
+    print(f"missed (judge too lenient) {agreement.missed}  unsupported claims it let through")
+    print(f"too strict                 {agreement.too_strict}  supported claims it rejected")
+    if agreement.total() < 30:
+        print("\nFewer than 30 labels: a first look, not a verdict (EVALS.md, section 9).")
+    return 0
+
+
+def _print_crosscheck_row(c: Any) -> None:
+    def pair(ours: float | None, theirs: float, agrees: bool | None) -> str:
+        mark = {True: "ok", False: "DIFFER", None: "-"}[agrees]
+        ours_text = "-" if ours is None else f"{ours:.2f}"
+        return f"{ours_text:>5} / {theirs:.2f}  {mark:<6}"
+
+    faith = pair(c.ours_faithfulness, c.theirs.faithfulness, c.faithfulness_agrees())
+    relevant = pair(c.ours_completeness, c.theirs.relevancy, c.relevance_agrees())
+    print(f"{faith:>27}   {relevant:>27}   {c.question[:60]}")
+    if c.faithfulness_agrees() is False:
+        print(f"{'':6}deepeval faithfulness: {c.theirs.faithfulness_reason[:200]}")
+    if c.relevance_agrees() is False:
+        print(f"{'':6}deepeval relevancy: {c.theirs.relevancy_reason[:200]}")
+
+
+def _print_crosscheck_summary(comparisons: list[Any]) -> None:
+    def ratio(values: list[bool | None]) -> str:
+        known = [v for v in values if v is not None]
+        return f"{sum(known)}/{len(known)}" + (f"  {sum(known) / len(known):.0%}" if known else "")
+
+    print()
+    print(f"faithfulness agreement   {ratio([c.faithfulness_agrees() for c in comparisons])}")
+    print(f"relevance agreement      {ratio([c.relevance_agrees() for c in comparisons])}")
+    differ = [c.question for c in comparisons if c.disagrees()]
+    if differ:
+        print("\nlabel these first (the judges disagree):")
+        for question in differ:
+            print(f"  - {question}")
+
+
+def _print_answer_row(result: rag_eval_answers.AnswerResult) -> None:
+    correct = result.correct()
+    facts = "-" if correct is None else ("yes" if correct else "NO")
+    faith = result.judgment.faithfulness()
+    faith_text = "-" if faith is None else f"{faith:.2f}"
+    relevant = result.cites_relevant()
+    if not result.citations_valid():
+        cites = "INVALID"
+    elif not result.cited:
+        cites = "none"
+    else:
+        cites = {True: "relevant", False: "other", None: "ok"}[relevant]
+    refused = result.judgment.refusal() + ("" if result.refusal_ok() else " !")
+    parts = f"{result.judgment.completeness():.2f}"
+    print(
+        f"{facts:>5} {faith_text:>5} {parts:>5} {cites:>8} {refused:>8}  "
+        f"{result.case.question[:60]}"
+    )
+    if len(result.judgment.parts) > 1:
+        for part, status in zip(result.judgment.parts, result.judgment.statuses, strict=True):
+            print(f"{'':38}part: {part} ({status})")
+    for claim in result.judgment.unsupported():
+        print(f"{'':38}unsupported: {claim}")
+    if result.judgment.skipped:
+        print(f"{'':38}a judge skipped: {', '.join(result.judgment.skipped)}")
+
+
+def _print_answer_summary(results: list[rag_eval_answers.AnswerResult]) -> None:
+    def ratio(values: list[bool | None]) -> str:
+        hits, total = rag_eval_answers.share(values)
+        return f"{hits}/{total}" + (f"  {hits / total:.0%}" if total else "")
+
+    answerable = [r for r in results if r.case.evidence]
+    unanswerable = [r for r in results if not r.case.evidence]
+    faith = rag_eval_answers.mean_faithfulness(results)
+    completeness = rag_eval_answers.mean_completeness(results)
+    fully = [None if (f := r.judgment.faithfulness()) is None else f == 1.0 for r in results]
+    print()
+    print(f"correct (key facts present)    {ratio([r.correct() for r in results])}")
+    print(f"faithfulness, mean             {'-' if faith is None else f'{faith:.2f}'}")
+    print(f"fully faithful answers         {ratio(fully)}")
+    print(
+        f"completeness, mean             {'-' if completeness is None else f'{completeness:.2f}'}"
+    )
+    print(f"citations valid                {ratio([r.citations_valid() for r in results])}")
+    print(f"cites a relevant passage       {ratio([r.cites_relevant() for r in results])}")
+    refused = [r.judgment.refusal() == "yes" for r in unanswerable]
+    false_refusals = [r.judgment.refusal() == "yes" for r in answerable]
+    print(f"correct refusals (no answer)   {ratio(list(refused))}")
+    print(f"false refusals (has answer)    {ratio(list(false_refusals))}")
+    print(
+        f"partial refusals               {sum(r.judgment.refusal() == 'partly' for r in results)}"
+    )
+    skipped = sum(1 for r in results if r.judgment.skipped)
+    print(f"a judge skipped something in   {skipped} answers")
 
 
 async def _agent_eval(golden: str) -> int:
@@ -625,6 +976,24 @@ def main(argv: list[str] | None = None) -> int:
     answer.add_argument("--top", type=int, default=5, help="passages to answer from")
     evaluate = rag_steps.add_parser("eval", help="step 8: score search and rerank on a golden set")
     evaluate.add_argument("golden", nargs="?", default="nvda_10k", help="golden set name")
+    eval_answers = rag_steps.add_parser(
+        "eval-answers", help="step 8, part 2: run the pipeline on a golden set and judge answers"
+    )
+    eval_answers.add_argument("golden", nargs="?", default="nvda_10k", help="golden set name")
+    golden_parts = rag_steps.add_parser(
+        "golden-parts", help="draft missing question parts in a golden set, for review"
+    )
+    golden_parts.add_argument("golden", nargs="?", default="nvda_10k", help="golden set name")
+    cross = rag_steps.add_parser(
+        "crosscheck", help="re-score the last saved answer run with a second judge (DeepEval)"
+    )
+    cross.add_argument("run", nargs="?", help="a saved run file (default: the newest)")
+    label = rag_steps.add_parser("label", help="label the claims in a saved answer run by hand")
+    label.add_argument("run", nargs="?", help="a saved run file (default: the newest)")
+    calibrate = rag_steps.add_parser(
+        "calibrate", help="measure the faithfulness judge against the hand labels"
+    )
+    calibrate.add_argument("golden", nargs="?", default="nvda_10k", help="golden set name")
     agent = sub.add_parser("agent", help="evaluate the research agent")
     agent_steps = agent.add_subparsers(dest="step", required=True)
     agent_evaluate = agent_steps.add_parser(
@@ -659,6 +1028,16 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_rag_answer(args.question, args.ticker, args.form, args.top))
     if args.command == "rag" and args.step == "eval":
         return asyncio.run(_rag_eval(args.golden))
+    if args.command == "rag" and args.step == "eval-answers":
+        return asyncio.run(_rag_eval_answers(args.golden))
+    if args.command == "rag" and args.step == "golden-parts":
+        return asyncio.run(_rag_golden_parts(args.golden))
+    if args.command == "rag" and args.step == "crosscheck":
+        return asyncio.run(_rag_crosscheck(args.run))
+    if args.command == "rag" and args.step == "label":
+        return _rag_label(args.run)
+    if args.command == "rag" and args.step == "calibrate":
+        return asyncio.run(_rag_calibrate(args.golden))
     if args.command == "agent" and args.step == "eval":
         return asyncio.run(_agent_eval(args.golden))
     return asyncio.run(_smoke(Tier(args.tier), args.effort, args.question))

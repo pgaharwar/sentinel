@@ -31,6 +31,9 @@ Every change should make the concepts easier to follow, not harder.
   architecture updates `README.md` and/or `DESIGN.md` in the *same* pull request. New decisions
   get a row in the decision log in `DESIGN.md`. Every RAG change also updates `docs/RAG.md`
   (concept, what we do, how to run it, alternatives); every eval change updates `docs/EVALS.md`.
+- **Known gaps stay visible.** A shortcut taken on purpose (not production-hardened yet) gets a
+  row in `docs/GAPS.md` and a `GAP Gn` comment at the spot in the code; closing one removes
+  the marker and moves the row to "Closed". `tests/test_gaps.py` keeps the two in sync.
 - **Green before merge.** Run `make check` (ruff, mypy, pytest) locally; CI runs the same checks.
 - Never push directly to `main` except for the initial scaffold.
 
@@ -52,6 +55,11 @@ Every change should make the concepts easier to follow, not harder.
 | RAG step 6: rerank the search results with the model | `make rag-rerank Q="..." T=NVDA` |
 | RAG step 7: answer from the filings, with citations | `make rag-answer Q="..." T=NVDA` |
 | RAG step 8: score retrieval on the golden set | `make rag-eval` |
+| RAG step 8, part 2: answer the golden set and judge the answers | `make rag-eval-answers` |
+| Draft missing question parts in a golden set (local; review the diff) | `make rag-golden-parts` |
+| Re-score the last answer run with a second judge (local; DeepEval) | `make rag-crosscheck` |
+| Label the last run's claims by hand (local; interactive) | `make rag-label` |
+| Measure the faithfulness judge against the labels (local) | `make rag-calibrate` |
 | Score the agent's tools, rounds and errors on its golden set | `make agent-eval` |
 | SQL prompt in the app database | `make psql` |
 
@@ -111,7 +119,9 @@ src/sentinel/
   data/              data sources: http.py (retries, cache), edgar.py, finnhub.py, companies.py
   tools.py           agent tools (return JSON or "Error: ..." text, never raise)
   rag/               RAG pipeline, one module per step (load, split, embed, store, search, rerank,
-                     retrieve = search + rerank, generate, evaluate; golden/ question sets)
+                     retrieve = search + rerank, generate, evaluate, judges,
+                     evaluate_answers, crosscheck (DeepEval, dev-only), labels (hand labels,
+                     calibration); golden/ question sets, golden/labels/ hand labels)
   graphs/            LangGraph graphs (state.py holds state + RunContext; ask.py is the agent;
                      evaluate.py scores the agent's trajectories; golden/ question sets)
   api/               FastAPI app, routes, schemas

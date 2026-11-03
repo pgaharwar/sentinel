@@ -15,7 +15,7 @@ the agent around it, and the system in production.
 7. [Agent metrics](#7-agent-metrics)
 8. [Operational metrics](#8-operational-metrics)
 9. [LLM as judge](#9-llm-as-judge)
-10. [Online evals: per request, in production](#10-online-evals-per-request-in-production)
+10. [Per-request evals: measure, block or correct](#10-per-request-evals-measure-block-or-correct)
 11. [Reading results without fooling yourself](#11-reading-results-without-fooling-yourself)
 12. [Frameworks](#12-frameworks)
 13. [Sentinel's eval roadmap](#13-sentinels-eval-roadmap)
@@ -61,7 +61,7 @@ cells of this table.
 | **Unit tests** | Does the code do what it says? (fake models, no network) | `make check`, every commit and in CI |
 | **Smoke test** | Does the whole thing *run* with real services? One request, no score. | `make smoke`: one real question through the agent |
 | **Offline eval: component** | How good is one stage, on known questions? | `make rag-eval`: retrieval only, 14 questions |
-| **Offline eval: end-to-end** | How good are the final answers, on known questions? | `make agent-eval`: the agent's steps (tools, rounds, errors), 10 questions; answer quality planned |
+| **Offline eval: end-to-end** | How good are the final answers, on known questions? | `make rag-eval-answers` (answer quality); `make agent-eval` (the agent's steps: tools, rounds, errors, 11 questions) |
 | **Regression eval** | Did a change make anything worse? (an offline eval compared with the last run) | `make rag-eval` and `make agent-eval` before and after a change |
 | **Online eval** | How good is each live answer, without knowing the right answer? | planned (per-request scores in Langfuse) |
 | **Human review** | Do people agree with the scores? | planned (Langfuse annotation queues) |
@@ -97,11 +97,13 @@ cases; the offline eval stops them from coming back.
 | --- | --- | --- | --- |
 | Unit and DB tests (fake models) | correctness of code | code | built (`make check`, CI) |
 | `make smoke` | smoke test, end-to-end | none (you read it) | built |
-| `make rag-eval`: hit@5, MRR, found-in-20 per stage | offline, retrieval, reference-based | code (evidence phrases) | built |
-| recall@k, precision@k, nDCG on the same set | offline, retrieval | code | next |
-| Answer quality: faithfulness, relevance, correctness, citations, refusals | offline, end-to-end | code + LLM judge | next |
-| Agent: right tools, rounds, errors, cost (`make agent-eval`) | offline, end-to-end | code | built |
+| `make rag-eval`: hit@5, MRR, recall@5, precision@5, nDCG@5, found-in-20 per stage | offline, retrieval, reference-based | code (evidence phrases) | built |
+| `make rag-eval-answers`: key facts, faithfulness, completeness, citations, full and partial refusals | offline, end-to-end | code + specialized LLM judges | built (judges not yet calibrated: gap G19) |
+| `make rag-crosscheck`: DeepEval as a second judge on the same saved answers, with agreement | offline, end-to-end | framework (DeepEval) | built (RAGAS on hold: section 12) |
+| `make rag-label` and `make rag-calibrate`: hand labels per claim; the faithfulness verifier measured against them (agreement, kappa, missed, too strict) | offline, judge calibration | humans | built (labels being collected: gap G19) |
+| `make agent-eval`: the agent's tools, rounds, errors and cost on its golden set | offline, end-to-end (trajectory) | code | built |
 | Per-request scores (citations, faithfulness on a sample, cost, latency) | online, reference-free | code + LLM judge | planned |
+| Self-correction in the request (rewrite and re-search on weak retrieval; regenerate on unsupported claims) | in the request, reference-free | code + LLM judge | planned |
 | Human review and user feedback | online | humans | planned |
 
 The order is deliberate: retrieval first (an answer can't be better than its passages), then
@@ -122,6 +124,7 @@ contain. It's the most valuable eval asset and the most work.
 | **Relevance labels** for retrieval | hit@k, recall@k, MRR, nDCG | `evidence` phrases |
 | **Reference answer** or key facts | answer correctness, context recall | planned: `answer` |
 | Expected behaviour | refusals, tool choice | empty `evidence` = "the filing can't answer this" |
+| Question parts | completeness, partial refusals | `parts`: drafted by the splitter, reviewed, required for answer evals |
 | Metadata (source document, difficulty, type) | slicing results | planned: pin to the filing date |
 
 ### How to label relevance
@@ -291,17 +294,45 @@ work offline *and* per request.
 
 ### Faithfulness (groundedness)
 
-Is every claim in the answer **supported by the passages**? The usual method:
+Is every claim in the answer **supported by the passages**? The method:
 
-1. A model splits the answer into atomic claims.
-2. For each claim, a model judges whether the passages support it (yes / no).
+1. Split the answer into atomic claims (one fact each).
+2. For each claim, judge whether the passages support it (yes / no).
 3. Faithfulness = supported claims / all claims.
+
+Checking claim by claim, instead of asking "is this answer faithful?", matters: a judge asked
+for one overall verdict tends to pass answers that are *mostly* right, while claim-level checks
+catch the one overstated sentence and show which one it was.
+
+**One call or two.** Both steps can run in **one judge call**: give it the passages and the
+answer, and ask for structured output, a list of `{claim, supported, passage}`. Frameworks such
+as RAGAS use separate calls (extract claims, then verify them, sometimes one call per claim)
+for three reasons:
+
+- **Independence:** a judge that splits the answer while reading the passages can draw claim
+  boundaries around the problem, merging an unsupported detail into a supported claim or
+  leaving it out. Extracting claims without the passages removes that temptation.
+- **Weaker models** handled one long, two-part task less reliably than two short ones.
+- **Reuse:** the same claim list can feed faithfulness and answer correctness.
+
+One call is the cheaper option, and with current models it works for short answers if you
+guard it: require every sentence to be accounted for, and calibrate against human labels.
+**Sentinel uses two calls**, for independence: a fast-tier call extracts the claims from
+code-numbered sentences without seeing the passages, and a strong-tier call verifies them
+against the passages. Extraction is mechanical and cheap; the passages are read once, by the
+verifier.
 
 > Answer: "NVIDIA made about $60 million in H20 revenue [1], and the US government takes 15%
 > of it [2]."
 > Claim 1, "$60 million in H20 revenue": supported. Claim 2, "the government takes 15%": the
 > passage says officials *expressed an expectation* of 15% or more, with no regulation, so it's
 > overstated: not supported. **Faithfulness = 1/2.**
+
+**Only claims about the world count.** Statements about the sources ("the provided passages
+don't include a transcript") or about the answer itself ("I can't determine that") aren't
+facts to check against the passages; extracted as claims, they turn a correct refusal into a
+0.00 faithfulness score, because no passage *states* that it doesn't contain something.
+Sentinel's first real run hit exactly this; the claim extractor's prompt now excludes them.
 
 Faithfulness is not correctness: an answer can faithfully repeat a wrong passage. It catches
 **hallucination**, which is the main way RAG answers go wrong. Also called groundedness or
@@ -315,6 +346,32 @@ discusses export controls at length [1]."). Two common methods:
 - A judge rates it directly (0 to 1, or a rubric).
 - RAGAS "response relevancy": a model writes a few questions that the *answer* would answer;
   the score is the average embedding similarity between those and the real question.
+
+### Completeness: every part of the question
+
+A question can have several parts ("what did the restrictions cost, *and* how much did the
+licenses bring in?"). An answer that handles one part well can still be incomplete, and a
+single relevance score hides that. **Question decomposition** makes it measurable:
+
+1. Split the question into the parts a full answer must cover, **without seeing the answer**
+   (so the parts can't be bent to fit it).
+2. For each part, judge the answer: answered, partly, ignored, or "says the documents don't
+   contain it".
+3. Completeness = share of parts covered (partly counts half).
+
+It also gives **partial refusals**: for a question the documents can only half answer, the
+right answer covers one part and says the other isn't there. Sentinel's golden set has such a
+question. Answer relevance is the one-part special case.
+
+**The number of parts is not fixed**, and a model can split the same question differently on
+different runs (two parts, then three). Completeness would then move while the answer stays
+the same: noise, not signal. So **offline, pin the parts in the golden set**, for every
+question, one-part ones included, so a missing list is an error rather than a silent "one
+part". The pinned parts are drafted by the same model splitter used online, then **reviewed by
+a person and frozen**: offline gets the splitter's output with a human check, and every
+correction is a labelled example of the splitter going wrong. Online, where nobody has seen
+the question before, the splitter runs live; its run-to-run variation averages out over many
+questions. (Temperature 0 helps where a model allows it; many reasoning models don't.)
 
 ### Answer correctness (reference-based)
 
@@ -428,7 +485,15 @@ can be wrong, so it needs the same care as the system it judges.
 ### Designing the judge prompt
 
 - **One criterion per judge.** "Is this claim supported by the passage?" beats "rate this
-  answer's quality".
+  answer's quality". Criteria in one prompt contaminate each other: a judge that has just read
+  the passages rates relevance by "matches the passages", and confuses a partial answer with a
+  refusal. Separate judges can also be calibrated, swapped and reused on their own (a cheap
+  refusal judge makes a good in-request guardrail).
+- **Blind preparation steps.** When judging needs preparation (claims to check, parts to
+  cover), do it in a separate call that can't see what will be judged against: claims without
+  the passages, question parts without the answer.
+- **Code checks the bookkeeping.** Number the inputs (sentences, claims, parts) and verify
+  every one comes back; treat anything unverified as a failure, not a pass.
 - **Binary or a small scale with written anchors.** Yes/no, or 0/1/2 with a sentence for each
   level. A 1-to-10 scale without anchors drifts and produces ties (Sentinel's reranker gives
   many 10s, which caused the one miss in the first eval run).
@@ -436,6 +501,18 @@ can be wrong, so it needs the same care as the system it judges.
   judgments, and you can read why.
 - **Give it what it needs:** the passages for faithfulness, the reference for correctness.
 - **Structured output** (JSON with `reason` and `verdict`), so parsing never guesses.
+
+### Specialized judges vs a jury
+
+Two different ideas, both called "multiple judges":
+
+- **Specialized judges:** several judges, each checking a *different* criterion (faithfulness,
+  completeness, refusal). Better focus and calibration per criterion. Sentinel's answer eval
+  works this way.
+- **A jury (panel):** several judges, often different models, checking the *same* criterion,
+  with a majority vote. Reduces one model's quirks and self-preference; costs two to three
+  times as much. Used for high-stakes evals, or to find the cases worth hand-labelling (where
+  the jurors disagree).
 
 ### Known biases
 
@@ -457,20 +534,100 @@ Before relying on a judge, label 30 to 100 examples by hand and measure agreemen
   so chance agreement `p_e` = 0.70 × 0.72 + 0.30 × 0.28 = 0.59; κ = (0.90 − 0.59) / 0.41 =
   **0.76**. Above about 0.6 is usually considered good agreement.
 
+Agreement hides *which* way the judge is wrong, and the two directions cost different things.
+Split the disagreements:
+
+- **Missed** (judge: supported; person: not): a hallucination the judge lets through. This is
+  the dangerous one; a judge that misses often makes faithfulness scores look better than the
+  answers are.
+- **Too strict** (judge: unsupported; person: supported): a false alarm. Annoying, and noisy
+  scores, but nothing bad gets through.
+
 Re-check after changing the judge prompt or model. Judges also vary between runs: use
 temperature 0 where the model allows it, and for important comparisons judge more than once.
 
+**Practical points.** Label the units the judge decides on (claims, for a claim verifier), not
+whole answers. Start with the cases most likely to be wrong (where two judges disagree, or where
+the judge said "unsupported"), but then label a fair share of the rest too: a set made only of
+hard cases makes the judge look worse than it is on everyday traffic. Store each label with
+everything it was judged on (the passages, not a pointer to a run that will be deleted), so the
+same labels can re-test every new prompt. Write a note on judgment calls ("a hedge turned into
+a fact"): those notes become the rules in the next judge prompt. If two people label, measure
+their agreement first: it's the ceiling the judge can reach.
+
+**In Sentinel** (`rag/labels.py`): `make rag-label` walks through the last saved answer run,
+shows each answer with its passages, and asks about every claim our extractor found, answers
+with an "unsupported" verdict first; each y / n (with an optional note) is saved straight away
+to `src/sentinel/rag/golden/labels/<set>.json`, with the answer and passages, for review and
+commit. `make rag-calibrate` re-judges every labelled claim with the **current** verifier
+prompt and model, one call per answer, and prints agreement, kappa, missed, too strict and
+each disagreement with your note. So the loop is: label, calibrate, change the prompt,
+calibrate again. Only our verifier is calibrated per claim; DeepEval extracts its own claims,
+which don't line up with ours, so it's compared per answer (`make rag-crosscheck`).
+
+**AI-drafted labels.** Labelling every claim by hand is slow, so a common shortcut is to have a
+model draft the labels and a person review them. The catch: unreviewed drafts are a second
+judge, not ground truth, and two models can share the same blind spots, so calibration would
+only measure one model against another. Use a model from a different family to the judge, and
+have a person review at least every draft that disagrees with the judge or is a judgment call,
+plus a spot-check of the rest. Sentinel's first labels (`golden/labels/nvda_10k.json`, 63
+claims) were made this way by Claude against an OpenAI judge: drafted, then the six judgment
+calls decided in a second pass, each with its reason in the note. **A person hasn't reviewed
+them yet**, so the results below are provisional; flip any label you disagree with and
+recalibrate.
+
+**First calibration** (run `answers-nvda_10k-20261103-043853`, the judge's verdicts in that
+run, against the 63 labels):
+
+| | label: supported | label: unsupported |
+| --- | --- | --- |
+| **judge: supported** | 59 | 0 (missed) |
+| **judge: unsupported** | 2 (too strict) | 2 |
+
+Agreement 61/63 (97%); kappa 0.65 (`p_e` = 0.94 × 0.97 + 0.06 × 0.03 = 0.91, so 97% is less
+impressive than it looks); **missed 0**, too strict 2. Both too-strict claims reword the
+filing in the question's words ("freely available" for open-source models, "constantly" for
+"repeated changes"), which the verifier treats as new facts. Two lessons:
+
+- **Few negatives make kappa fragile.** With only 2 unsupported claims among 63, one more
+  disagreement moves kappa by about 0.2, and "missed 0" rests on 2 examples. The label set
+  needs more unsupported claims (more runs, harder questions) before the numbers settle.
+- **The fix is targeted, and checked on the labels.** Tell the verifier that a rewording with
+  the same meaning is supported (including words taken from the question), while changes in
+  certainty, amount, period or scope are not; then `make rag-calibrate` must show "too strict"
+  falling **without** "missed" rising. That's the rule `VERIFY_PROMPT` now has ("Judge meaning,
+  not wording"), with "creates" for "is likely to impose" as its example of a hedge dropped.
+
+**After the fix** (`make rag-calibrate`, re-judging the 63 labels): 60/63 (95%), kappa 0.55,
+missed 0, too strict 3. "Constantly change" now passes; "freely available" still fails, and
+two claims that passed before now fail ("harder to plan and serve customers"; "smaller,
+less-capitalized customers" for the filing's "less-capitalized companies"). So the fix shows
+**no measurable gain**: a one- or two-claim swing is within the judge's own run-to-run
+variation, which a single calibration run can't separate from the prompt's effect. It was kept
+because the rule is right in principle and misses stayed at 0. Two things would make the next
+measurement trustworthy: **judge each labelled claim several times** and compare averages, and
+**more labelled unsupported claims**.
+
 ### Cost
 
-A claim-level faithfulness check is several calls per answer (split claims, then verify).
-Offline that's fine; online, judge a **sample** of requests (section 10).
+A judge's **output** is small (a few verdicts), but its **input** has to contain everything it
+checks. A faithfulness judge reads the question, the answer and every passage the answer was
+built from: for Sentinel's five 400-word passages, about 3,000 input tokens, the same as the
+answer call itself. So one judged answer costs roughly **one more answer call**, more if the
+judge runs on a stronger, pricier model (common, so that the judge is at least as capable as
+what it judges), and more again if it's split into two calls.
+
+Offline, judge every case. Online, see section 10: whether to judge every request or a sample
+is a question of statistics and volume, not of the per-call price.
 
 ---
 
-## 10. Online evals: per request, in production
+## 10. Per-request evals: measure, block or correct
 
-Live questions have no golden answer, so online evals are **reference-free**: they judge each
-response on its own terms.
+Live questions have no golden answer, so per-request checks are **reference-free**: they judge
+each response on its own terms. This section starts with **online evals**, which measure
+quality after the response; the end of the section covers using the same checks *inside* the
+request, to block or correct a response before the user sees it.
 
 | Check | Judge | Cost | Run on |
 | --- | --- | --- | --- |
@@ -478,24 +635,83 @@ response on its own terms.
 | Tool errors, empty retrieval, refusals | code | free | every request |
 | Latency, tokens, cost | code | free | every request |
 | Best reranker grade (context relevance signal: ≤ 5 means probably not in the filing) | already computed | free | every filings request |
-| Faithfulness, answer relevance | LLM judge | several calls | a **sample** (for example 5 to 10%) |
+| Faithfulness, completeness | LLM judges | about one answer call (only the claim verifier reads the passages; the other calls are small) | every request at low traffic; a **sample** at scale |
 | User feedback (thumbs, corrections) | the user | free | when given |
 
-How it's usually wired:
+**Why sample: statistics, not per-call cost.** Online evals *measure a rate* ("what share of
+answers are unfaithful?"), and a rate doesn't need every request. The margin of error of a
+measured rate is about `1.96 × √(p(1 − p) / n)`: with n = 1,000 judged answers it is at most
+about ±3 points (at p = 50%), and about ±2 points at p = 10%. At 100,000 requests a day, judging
+1 to 5% gives that precision every day; judging all of them adds cost, not knowledge. At low
+traffic, judge everything: sampling only pays off at volume.
 
-- **Asynchronously**, after the response is sent: an eval must never slow down or break the
-  user's request.
+How it's usually wired, when the goal is to **measure**:
+
+- **Asynchronously**, after the response is sent: a measurement must never slow down or break
+  the user's request. (When the judgment should *change* the response, it runs in the request
+  instead; see below.)
 - **Scores attach to the trace** (in Langfuse: a score with a name and value on the trace), so
   you can filter "faithfulness < 0.5 this week" and open the exact request.
 - **Dashboards and alerts** on the averages: a drop after a deploy is a regression.
 - **Low scores go to review** (annotation queues), and confirmed failures become golden-set
   cases (the loop in section 2).
 
-### Evals vs guardrails
+### Measure, block or correct: three uses of the same judgment
 
-A **guardrail** runs *in the request* and can block or change the response (for example: refuse
-if no passage grades above 5). An **eval** runs after and only scores. The same check can be
-either; guardrails add latency and need to be cheap and reliable.
+The same check (is retrieval good enough? is the answer supported?) can be used three ways:
+
+| Use | When it runs | What it does | Runs on |
+| --- | --- | --- | --- |
+| **Measure** (online eval) | after the response | scores it; nothing changes for the user | a sample |
+| **Block** (guardrail) | in the request | refuses or replaces the response when the check fails | every request |
+| **Correct** (self-correction) | in the request | sends the work back: rewrite the question and search again, or regenerate the answer with feedback | every request |
+
+**Self-correction** is how a pipeline gets better answers, not just better measurements:
+
+```mermaid
+flowchart LR
+    Q["question"] --> S["search + rerank"]
+    S --> G1{"good passages?<br/>(best grade > 5)"}
+    G1 -->|no, first time| RW["rewrite the question"] --> S
+    G1 -->|yes| A["answer"]
+    G1 -->|no, after a retry| NF["say the filings<br/>don't answer it"]
+    A --> G2{"citations valid,<br/>claims supported?"}
+    G2 -->|no, first time| RG["regenerate, told which<br/>claims were unsupported"] --> G2
+    G2 -->|yes| OUT["respond"]
+    G2 -->|no, after a retry| CAV["respond with a caveat<br/>or refuse"]
+```
+
+Known patterns: **query rewriting** (turn the user's question into better search terms, or
+several queries); **Corrective RAG (CRAG)**, where a retrieval grader triggers a corrective
+step such as rewriting or another source; **answer grading with regeneration** (check
+faithfulness, regenerate with the unsupported claims named); **Self-RAG**, a model trained to
+emit its own reflection tokens; and **agentic RAG**, where the agent itself decides to search
+again with a better query (Sentinel's agent already does this: its traces show it rewriting
+the user's question before calling `search_filings`).
+
+What it costs, compared with measuring:
+
+- **Every request pays**, because the check must run to decide; there's no sampling.
+- **Latency:** each check adds a call (one to a few seconds); a retry repeats a whole stage.
+- **Streaming:** an answer can't be checked before it's written, so either hold the tokens
+  until the check passes, or stream and then append a correction.
+- **Loops need caps:** one retry per stage is typical; then answer with what you have, say so,
+  or refuse.
+- **The judge can be wrong:** a strict judge triggers needless retries; a lenient one gives
+  false confidence. Calibrate it (section 9).
+
+So use **cheap signals first**, the ones already computed or checkable by code: no passages,
+a low best reranker grade (in Sentinel, 5 or less usually means the filing doesn't answer it),
+citations to passages that don't exist. Add an LLM faithfulness check *in the request* where
+the stakes justify the latency, as they can for financial answers.
+
+Two rules keep this honest:
+
+- **Measure the loop with evals.** Run the golden set with and without self-correction, and
+  keep it only if quality improves enough to pay for the extra calls and latency.
+- **Keep measuring independently.** The judge inside the loop decided what the user saw, so
+  its own scores are biased. Online evals still judge a sample of the *final* answers,
+  separately.
 
 ---
 
@@ -512,6 +728,9 @@ either; guardrails add latency and need to be cheap and reliable.
   questions. Keep held-out cases, and keep adding new ones from production.
 - **Look at the failures.** A "- - - -" row can be a retrieval miss *or* a broken evidence
   phrase; read the passage before trusting the number.
+- **Check the setup before scoring.** An eval run against missing or stale data produces
+  confident, wrong numbers. `make rag-eval` refuses to run when a golden-set ticker has no
+  chunks embedded with the configured model.
 - **Watch cost with quality.** A reranker that adds 2 points of hit@5 for 5x the tokens may not
   be worth it.
 
@@ -523,8 +742,8 @@ All of them implement the ideas above; they differ in what they emphasise and wh
 
 | Framework | What it is | Strengths | Metrics (examples) | Fit for Sentinel |
 | --- | --- | --- | --- | --- |
-| **RAGAS** | Python library of RAG/agent metrics, plus test-set generation | the standard RAG metric set; synthetic golden sets | context precision, context recall, context entities recall, noise sensitivity, response relevancy, faithfulness; agent: tool call accuracy, agent goal accuracy, topic adherence; traditional: exact match, BLEU, ROUGE | the LLM-judged answer metrics, or generating more golden cases |
-| **DeepEval** | Python eval framework built like pytest (test cases, metrics, thresholds) | evals as unit tests in CI; custom criteria (G-Eval) | contextual precision, contextual recall, contextual relevancy, faithfulness, answer relevancy; plus hallucination, bias, task completion, tool correctness | an "eval gate" in CI that fails when a score drops |
+| **RAGAS** | Python library of RAG/agent metrics, plus test-set generation | the standard RAG metric set; synthetic golden sets | context precision, context recall, context entities recall, noise sensitivity, response relevancy, faithfulness; agent: tool call accuracy, agent goal accuracy, topic adherence; traditional: exact match, BLEU, ROUGE | on hold: doesn't install alongside our LangChain 1.x stack (see below) |
+| **DeepEval** | Python eval framework built like pytest (test cases, metrics, thresholds) | evals as unit tests in CI; custom criteria (G-Eval) | contextual precision, contextual recall, contextual relevancy, faithfulness, answer relevancy; plus hallucination, bias, task completion, tool correctness | **the second judge** (`make rag-crosscheck`); later the eval gate in CI |
 | **TruLens** | instrumentation plus "feedback functions" scored on traces | the RAG triad; scoring live runs | context relevance, groundedness, answer relevance | per-request scoring of the triad |
 | **Langfuse** (already in our stack) | tracing platform with datasets, experiments and scores | eval results next to traces; online LLM-as-judge rules; annotation queues; self-hosted | any: scores are numeric, categorical, boolean or text, from code, a managed judge, the SDK or people | store golden sets as datasets, experiment runs, online scores |
 | **LangSmith** | LangChain's hosted tracing, datasets, experiments and evaluators | tight LangChain/LangGraph integration; online evaluators; pairwise comparison | custom code and LLM evaluators | the managed alternative to Langfuse |
@@ -543,26 +762,92 @@ Sources for the framework details: the [RAGAS metric list](https://docs.ragas.io
 [TruLens](https://www.trulens.org/) and [Langfuse evaluation concepts](https://langfuse.com/docs/evaluation/core-concepts).
 Framework APIs change often; check their docs before relying on a specific function.
 
+### Sentinel's choice: DeepEval as the second judge, RAGAS on hold (2026-11-02)
+
+We planned RAGAS as the cross-check judge. It doesn't install cleanly next to our stack, so
+the cross-check uses **DeepEval** (4.3), and RAGAS waits for a fix.
+
+**Why RAGAS is on hold** (RAGAS 0.4.3, its latest release, from January 2026):
+
+1. **It fails to import.** `ragas/llms/base.py` imports
+   `langchain_community.chat_models.vertexai` at the top of the module, to list Vertex AI among
+   models that support several completions per call. `langchain-community` 0.4.2 removed that
+   file (Vertex AI moved to its own package), so `import ragas` fails even if you never use
+   Google models. Sentinel doesn't depend on `langchain-community` at all; RAGAS pulls it in.
+   The known workaround is pinning `langchain-community<0.4.2` until RAGAS makes the import
+   optional (upstream issue #2745;
+   [an example of the pin](https://github.com/decko/raki/pull/337)).
+2. **It would downgrade the app's OpenAI SDK.** RAGAS depends on `instructor`, which can't
+   coexist with `openai` 3.37 (through `jiter`), so the resolver drops `openai` to 3.3. One lock
+   file covers the app and its dev tools, so the *app* would ship the older SDK too.
+
+Running RAGAS in its own environment (a separate script with its own pins, reading the saved
+run file) would avoid both problems; we chose the dependency that fits instead.
+
+**What we miss without RAGAS** (capabilities with no DeepEval equivalent, or a different one):
+
+| RAGAS capability | What it does | In Sentinel instead |
+| --- | --- | --- |
+| Noise sensitivity | how often irrelevant passages in the context lead to wrong claims | nothing yet; faithfulness catches the wrong claims, not their cause |
+| Context entities recall | share of the reference's entities (names, figures) found in the retrieved passages | our evidence phrases and recall@k cover part of it |
+| Response relevancy (question regeneration) | writes questions the answer would answer and compares their embeddings with the real question | DeepEval's answer relevancy judges each statement instead; our completeness checks the question's parts |
+| Factual correctness | claim-level precision, recall and F1 of the answer against a reference answer | our key `facts` (presence only); a DeepEval G-Eval criterion could approximate it |
+| NVIDIA metrics (answer accuracy, context relevance, response groundedness) | each scored by two judge prompts and averaged | our specialized judges; no two-prompt averaging |
+| Non-LLM context precision and recall | retrieval metrics against reference passages or ids, no judge calls | our own evidence-phrase metrics in `make rag-eval` |
+| Knowledge-graph test-set generation | builds a graph of the documents and writes single-hop and multi-hop, specific and abstract questions | DeepEval's `Synthesizer` generates questions from passages (a different method); our golden set is hand-written |
+| Traditional text metrics in one place | BLEU, ROUGE, chrF, string presence | DeepEval has exact and pattern match; others would need another library |
+| Prompt optimization (0.4.3) | DSPy-based optimisation of metric prompts | not needed yet |
+| Common vocabulary | its metric names (context precision/recall, faithfulness, response relevancy) are the most cited | DeepEval's are close: contextual precision/recall/relevancy, faithfulness, answer relevancy |
+
+**What DeepEval brings:** pytest-style evals (`assert_test`, `deepeval test run`) for the
+future eval gate; custom criteria (G-Eval, DAG); safety metrics (bias, toxicity, PII leakage,
+misuse, and non-advice, relevant to our "no personalised investment advice" rule); agent
+metrics (task completion, tool correctness, goal accuracy, plan adherence); conversation
+metrics; a `Synthesizer` for drafting golden questions.
+
+**How we run it:** a dev dependency, so it's not in the app's Docker image; `make
+rag-crosscheck` runs locally on the run saved by `make rag-eval-answers`. It's call-heavy: per
+answer, faithfulness makes about four calls in a row (claims, truths from every passage,
+verdicts, reason) and answer relevancy about three, on the strong model. Run one after another,
+16 answers took many minutes, so the two metrics run at the same time and four answers at
+once (`CONCURRENCY`, capped to stay under provider rate limits). Its judge calls go
+through `get_chat_model()` (a small adapter, `SentinelJudge`), so both judges use the same
+model. Its anonymous telemetry is switched off, and its auto-loading pytest plugin is disabled
+(it started telemetry on every test run). Adding it moved one existing package in the lock:
+`click` 8.5 to 8.3.
+
+**When to revisit:** when a RAGAS release makes the Vertex AI import optional and installs
+next to `openai` 3.37+. Check by running `uv add --dev ragas` in a scratch copy of the repo; if
+the lock changes nothing the app uses, RAGAS can join DeepEval as a third judge.
+
 ---
 
 ## 13. Sentinel's eval roadmap
 
 Built by hand first (to learn what the numbers mean), one small PR at a time:
 
-1. **Retrieval, more metrics** (offline, code): add recall@5, precision@5 and nDCG@5 to
-   `make rag-eval`, using the evidence phrases (every chunk containing one counts as relevant).
-2. **Answer quality** (offline, code + judge): golden cases gain a reference answer; for each,
-   run `rag answer` and score faithfulness (claim-level judge), answer relevance, correctness,
-   citation validity and refusals on the unanswerable cases. `make rag-eval-answers`.
-3. **Agent trajectories** (offline, code), **built**: `make agent-eval` runs 10 questions with
-   expected tools through the agent and scores tool selection, extra tools, rounds, errors and
-   cost (section 7).
+1. ~~**Retrieval, more metrics**~~ (built): recall@5, precision@5 and nDCG@5 in `make rag-eval`,
+   with every stored chunk containing the evidence counted as relevant, and questions whose
+   evidence is in no stored chunk flagged instead of scored.
+2. ~~**Answer quality**~~ (built): `make rag-eval-answers` runs `retrieve()` and `generate()` on
+   each golden question; code checks key facts and citations; specialized judges (`judges.py`)
+   check faithfulness (claims extracted blind, then verified) and completeness and refusal
+   (question split blind, then each part checked). Cross-checked by a second judge,
+   DeepEval (`make rag-crosscheck`), on the same saved answers; RAGAS is on hold (section 12).
+   Hand labels per claim (`make rag-label`) and a calibration report against them (`make
+   rag-calibrate`): built; next, label 30+ claims and tune the verifier prompt (gap G19).
+3. ~~**Agent trajectories**~~ (built): `make agent-eval` runs 11 questions with expected tools
+   through the agent and scores tool selection, extra tools, rounds, errors and cost (section 7).
 4. **Per-request evals** (online): free checks on every request (citations, tool errors,
    cost, latency, best reranker grade) and a sampled faithfulness judge, sent to Langfuse as
    scores on the trace, after the response.
-5. **Feedback and review**: a feedback endpoint (thumbs up/down as a Langfuse score) and an
+5. **Self-correction in the request:** on a low best reranker grade, rewrite the question and
+   search once more; on invalid citations or unsupported claims, regenerate once with the
+   problems named; otherwise answer with a caveat. Kept only if the golden set shows a gain
+   worth the extra calls.
+6. **Feedback and review**: a feedback endpoint (thumbs up/down as a Langfuse score) and an
    annotation queue for low scores; reviewed failures join the golden set.
-6. **Golden sets in Langfuse** as datasets, so runs are stored and compared in the UI; and an
+7. **Golden sets in Langfuse** as datasets, so runs are stored and compared in the UI; and an
    eval gate that fails when a score drops below the last baseline.
 
 ---
@@ -604,11 +889,22 @@ Built by hand first (to learn what the numbers mean), one small PR at a time:
 | Tool-call accuracy | Right tools with the right arguments |
 | LLM as judge | A model scoring outputs against a criterion |
 | Rubric | Written criteria and anchors for each score level |
+| Specialized judges | Several judges, each checking a different criterion with its own prompt |
+| Jury (panel of judges) | Several judges, often different models, voting on the same criterion |
+| Question decomposition | Splitting a question into the parts a complete answer must cover |
+| Completeness | Share of the question's parts the answer covers |
+| Partial refusal | Answering the parts the documents cover and saying the rest isn't there |
 | Pairwise comparison | A judge picks the better of two outputs, instead of scoring each |
 | Position / verbosity / self-preference bias | Judge biases toward an option's place, length, or its own model's style |
 | Calibration | Checking a judge against human labels before trusting it |
 | Cohen's kappa | Agreement between two raters, corrected for chance agreement |
+| Calibration (of a judge) | Measuring a judge's verdicts against human labels, then adjusting it until they agree |
+| Missed / too strict | A judge's two mistakes on "supported?": lets an unsupported claim through / rejects a supported one |
 | Guardrail | A check inside the request that can block or change the response |
+| Self-correction | Using a check inside the request to send work back (search again, regenerate) |
+| Query rewriting | Turning the user's question into better search queries before or after a weak search |
+| Corrective RAG (CRAG) | A retrieval grader that triggers a corrective step when passages are weak |
+| Self-RAG | A model trained to emit reflection tokens that judge its own retrieval and answer |
 | Annotation queue | A list of traces for people to review and label |
 | Eval gate | A CI step that fails when an eval score drops below a threshold |
 | p50 / p95 latency | Median and 95th-percentile response time |

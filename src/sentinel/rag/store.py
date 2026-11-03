@@ -43,6 +43,7 @@ class StoreError(Exception):
 
 
 async def connect(database_url: str) -> psycopg.AsyncConnection[Any]:
+    # GAP G2: no statement_timeout, so a slow query can hang its request (docs/GAPS.md).
     return await psycopg.AsyncConnection.connect(database_url, connect_timeout=5)
 
 

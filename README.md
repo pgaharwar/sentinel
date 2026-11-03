@@ -111,7 +111,7 @@ ticker) returns an error message to
 the model instead of crashing the run, so the answer says what is missing. After
 `SENTINEL_MAX_TOOL_ROUNDS` rounds the model must answer with what it has.
 
-**Evaluate the agent:** run 10 golden questions through the agent, each with the tools a good
+**Evaluate the agent:** run 11 golden questions through the agent, each with the tools a good
 run must call, and report per question whether those tools ran (plus any extra ones), the
 number of tool rounds, tool errors, tokens and time, then the totals. Run it after changing the
 prompt, a tool description, the model or the round cap. See
@@ -125,7 +125,8 @@ For a step-by-step walkthrough of one request (dependency injection, the graph's
 edges, how the model picks tools, why tool rounds are capped), see
 [`docs/HOW_ASK_WORKS.md`](docs/HOW_ASK_WORKS.md). For LangChain itself (messages, chat models,
 tools, runnables, callbacks, streaming, `create_agent`, and where Sentinel uses each), see the
-tutorial in [`docs/LANGCHAIN.md`](docs/LANGCHAIN.md).
+tutorial in [`docs/LANGCHAIN.md`](docs/LANGCHAIN.md). What isn't production-hardened yet, on purpose,
+is listed in [`docs/GAPS.md`](docs/GAPS.md), with a `GAP Gn` comment at each spot in the code.
 
 ## RAG over filings (Phase 3, in progress)
 
@@ -198,10 +199,36 @@ make rag-answer Q="How much revenue did NVIDIA make from H20?" T=NVDA
 
 **Step 8, evaluate:** run a golden set of 14 questions about NVIDIA's 10-K, each with a phrase
 the answering passage must contain, and report for vector, keyword, fused and reranked results
-where the answer ranked, hit@5, MRR and whether search found it among the 20 candidates.
+where the answer ranked, hit@5, MRR, recall@5, precision@5, nDCG@5 and whether search found it
+among the 20 candidates.
 
 ```bash
 make rag-eval      # needs NVDA's 10-K stored; about 280 reranker calls
+```
+
+**Step 8, part 2:** run the whole pipeline on the same questions and score the answers: key facts
+present, faithfulness (claims extracted without the passages, then checked against them),
+completeness (the question split into parts without the answer, then each part checked),
+valid and relevant citations, and full or partial refusals. Specialized LLM judges, four calls
+per answer. Every golden question lists its parts; `make rag-golden-parts` drafts missing ones
+for you to review (it runs locally and edits the golden set). Each run is saved under
+`.data/evals/`; `make rag-crosscheck` re-scores it with a second judge (DeepEval) and lists the
+answers the two judges disagree on.
+
+```bash
+make rag-eval-answers
+```
+
+**Calibrating the judge:** `make rag-label` shows you each claim of the last run with its
+passages and asks whether they support it (y / n, with an optional note); your labels are saved
+with the answer and passages in `src/sentinel/rag/golden/labels/`, for review and commit. `make
+rag-calibrate` re-judges every labelled claim with the current verifier prompt and model and
+reports agreement, Cohen's kappa, and the claims it **missed** (let through) or was **too
+strict** on. Change the prompt, run it again, compare.
+
+```bash
+make rag-label        # interactive; q to stop, the next session resumes
+make rag-calibrate
 ```
 
 ## API
@@ -254,7 +281,8 @@ changes or removes them. Editing a shared one changes its file in `.run/`: copy 
 | API (debug) | `uvicorn sentinel.api.app:app --port 8000` | Debug real requests. First run `docker compose stop app` so port 8000 is free; Postgres and Langfuse keep running in Docker |
 | smoke | `sentinel smoke` | Step through one real question, no server needed |
 | config | `sentinel config` | Check which models, efforts and keys the app will use |
-| **rag** folder: rag load, split, embed, similar, store, db, search, rerank, answer, eval | `sentinel rag <step> ...` | One per RAG step, grouped in the run menu (files in `.run/rag/`). Search and rerank need Postgres running and the filing stored; put a breakpoint in `search()`, `grade_passage()` or `generate()` to see each stage |
+| **rag** folder: rag load, split, embed, similar, store, db, search, rerank, answer, eval, eval-answers, golden-parts, crosscheck, label, calibrate | `sentinel rag <step> ...` | One per RAG step, grouped in the run menu (files in `.run/rag/`). Search and rerank need Postgres running and the filing stored; put a breakpoint in `search()`, `grade_passage()` or `generate()` to see each stage |
+| agent eval | `sentinel agent eval` | Run the agent's golden questions (needs keys, Postgres and NVDA's 10-K stored); break in `evaluate_case()` to inspect a trajectory |
 | agent tests / all tests | pytest | Watch the agent loop on the scripted fake model: free, instant, repeatable |
 
 The `rag` configurations ask for the ticker and question each time you run them (PyCharm's

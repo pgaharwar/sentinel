@@ -72,7 +72,7 @@ def prepare_run(body: AskRequest, request: Request, settings: SettingsDep) -> Ru
     request gets a real 4xx status, even on the streaming route."""
     if (body.tier or body.reasoning_effort) and not settings.allow_request_overrides:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "per-request model overrides are disabled")
-    # Phase 6 replaces this header with real authentication.
+    # GAP G6: no authentication or rate limits; the header is trusted as sent (Phase 6).
     user_id = request.headers.get("x-user-id", "anonymous")[:128]
     ctx = RunContext(
         user_id=user_id, tier=body.tier or Tier.FAST, reasoning_effort=body.reasoning_effort

@@ -25,3 +25,4 @@ htmlcov/
 
 # pipeline output (RAG steps)
 .data/
+.deepeval/
