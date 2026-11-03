@@ -609,15 +609,20 @@ async def _rag_crosscheck(run_file: str | None) -> int:
     rows = run["results"]
     print(f"run:          {path} ({len(rows)} answers, our judge: {run['judge_model']})")
     print(f"second judge: DeepEval (faithfulness, answer relevancy) on {settings.strong_model}\n")
-    print(f"{'faithful: ours / deepeval':>27}   {'relevant: ours / deepeval':>27}   question")
 
     judge = crosscheck.SentinelJudge(settings)
-    comparisons = []
-    for row in rows:  # one at a time: each DeepEval metric makes several judge calls
-        result = await crosscheck.compare(row, judge)
-        comparisons.append(result)
-        _print_crosscheck_row(result)
+    started = time.perf_counter()
+    comparisons = await crosscheck.compare_all(
+        rows,
+        judge,
+        on_done=lambda n: print(f"  checked {n}/{len(rows)}", end="\r", file=sys.stderr),
+    )
+    seconds = time.perf_counter() - started
+    print(f"{'faithful: ours / deepeval':>27}   {'relevant: ours / deepeval':>27}   question")
+    for comparison in comparisons:
+        _print_crosscheck_row(comparison)
     _print_crosscheck_summary(comparisons)
+    print(f"{len(rows)} answers in {seconds:.0f} s ({crosscheck.CONCURRENCY} at a time)")
     return 0
 
 

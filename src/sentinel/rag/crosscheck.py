@@ -31,8 +31,10 @@ Why DeepEval and not RAGAS: see docs/EVALS.md, section 12 ("Sentinel's choice").
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -50,6 +52,9 @@ from deepeval.models import DeepEvalBaseLLM
 from deepeval.test_case import LLMTestCase
 
 RELEVANT = 0.5  # completeness / relevancy at or above this counts as "addresses the question"
+# Answers checked at the same time. Each answer runs two metrics of 3 to 4 sequential calls on
+# the strong model, so serial runs are slow; a small cap avoids provider rate limits (429).
+CONCURRENCY = 4
 
 
 class SentinelJudge(DeepEvalBaseLLM):  # type: ignore[no-untyped-call]  # untyped base hook
@@ -129,8 +134,12 @@ async def deepeval_scores(row: dict[str, Any], judge: SentinelJudge) -> Scores:
     )
     faithfulness = FaithfulnessMetric(model=judge, penalize_ambiguous_claims=True)
     relevancy = AnswerRelevancyMetric(model=judge)
-    await faithfulness.a_measure(case, _show_indicator=False)
-    await relevancy.a_measure(case, _show_indicator=False)
+    # Independent metrics: run them at the same time (each is still several calls in a row:
+    # extract claims, extract truths, verdicts, reason; statements, verdicts, reason).
+    await asyncio.gather(
+        faithfulness.a_measure(case, _show_indicator=False),
+        relevancy.a_measure(case, _show_indicator=False),
+    )
     return Scores(
         faithfulness=faithfulness.score or 0.0,
         faithfulness_reason=faithfulness.reason or "",
@@ -148,3 +157,25 @@ async def compare(row: dict[str, Any], judge: SentinelJudge) -> Comparison:
         theirs=theirs,
         has_answer=row["has_answer"],
     )
+
+
+async def compare_all(
+    rows: list[dict[str, Any]],
+    judge: SentinelJudge,
+    concurrency: int = CONCURRENCY,
+    on_done: Callable[[int], None] | None = None,
+) -> list[Comparison]:
+    """Compare every saved answer, `concurrency` at a time, in the same order as `rows`."""
+    limit = asyncio.Semaphore(concurrency)
+    done = 0
+
+    async def one(row: dict[str, Any]) -> Comparison:
+        nonlocal done
+        async with limit:
+            result = await compare(row, judge)
+        done += 1
+        if on_done:
+            on_done(done)
+        return result
+
+    return list(await asyncio.gather(*(one(row) for row in rows)))

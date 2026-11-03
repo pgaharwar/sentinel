@@ -919,7 +919,9 @@ make rag-eval-answers   # per question: search, 20 reranker calls, the answer, 4
 **A second judge.** Each run is saved to `.data/evals/answers-<set>-<time>.json`. `make
 rag-crosscheck` (run locally; DeepEval is a dev dependency) re-scores the saved answers with
 DeepEval's faithfulness and answer relevancy, on the same strong-tier model, and lists the
-questions where the two judges disagree: the ones to label by hand first. Why DeepEval and not
+questions where the two judges disagree: the ones to label by hand first. DeepEval makes about
+seven strong-model calls per answer, so it checks four answers at a time and prints how long
+it took. Why DeepEval and not
 RAGAS, and what that costs: [`EVALS.md`](EVALS.md), section 12.
 
 The summary reports: correct (key facts), mean faithfulness and fully faithful answers, mean
