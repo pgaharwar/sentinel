@@ -62,10 +62,15 @@ SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"(\[])")
 CLAIMS_PROMPT = """Split an answer into its factual claims.
 
 You get an answer split into numbered sentences. For every sentence, list the factual claims it \
-makes: one fact per claim, in a few words, keeping figures, periods and qualifiers ("about", \
-"expected", "may") exactly as written. A sentence with no factual claim (a transition, or "the \
-filings don't say") gets an empty list. Account for every sentence. Don't judge whether the \
-claims are true."""
+makes about the company or the world: one fact per claim, in a few words, keeping figures, \
+periods and qualifiers ("about", "expected", "may") exactly as written. Account for every \
+sentence. Don't judge whether the claims are true.
+
+These are not factual claims, so a sentence made only of them gets an empty list:
+- statements about the sources: what the filings or passages contain or don't ("the provided \
+passages do not include a transcript", "the filings don't give a forecast");
+- statements about the answer itself ("I can't determine what the CEO said");
+- transitions and framing ("Here is what the filing says:")."""
 
 
 class SentenceClaims(BaseModel):
