@@ -17,6 +17,8 @@ sections), prints what it found and saves the result under ``.data/filings/``.
 ``sentinel rag eval-answers`` runs the whole pipeline on them and scores the answers (LLM judges).
 ``sentinel rag golden-parts`` drafts the missing question parts in a golden set, for review.
 ``sentinel rag crosscheck`` re-scores the last saved answer run with a second judge (DeepEval).
+``sentinel rag label`` asks you, claim by claim, whether the passages support it (hand labels);
+``sentinel rag calibrate`` measures the faithfulness judge against those labels.
 Quotes around the question are optional: ``sentinel rag search export controls`` works too.
 """
 
@@ -54,6 +56,7 @@ from sentinel.rag import evaluate as rag_eval
 from sentinel.rag import evaluate_answers as rag_eval_answers
 from sentinel.rag import generate as rag_generate
 from sentinel.rag import judges as rag_judges
+from sentinel.rag import labels as rag_labels
 from sentinel.rag import load as rag_load
 from sentinel.rag import rerank as rag_rerank
 from sentinel.rag import retrieve as rag_retrieve
@@ -601,11 +604,11 @@ async def _rag_crosscheck(run_file: str | None) -> int:
         print("DeepEval isn't installed here. Run it locally: make rag-crosscheck", file=sys.stderr)
         return 1
     settings = get_settings()
-    path = Path(run_file) if run_file else crosscheck.latest_run(settings.data_dir / "evals")
+    path = Path(run_file) if run_file else rag_eval_answers.latest_run(settings.data_dir / "evals")
     if path is None or not path.exists():
         print("No saved answer run: run `make rag-eval-answers` first.", file=sys.stderr)
         return 1
-    run = crosscheck.load_run(path)
+    run = rag_eval_answers.load_run(path)
     rows = run["results"]
     print(f"run:          {path} ({len(rows)} answers, our judge: {run['judge_model']})")
     print(f"second judge: DeepEval (faithfulness, answer relevancy) on {settings.strong_model}\n")
@@ -623,6 +626,117 @@ async def _rag_crosscheck(run_file: str | None) -> int:
         _print_crosscheck_row(comparison)
     _print_crosscheck_summary(comparisons)
     print(f"{len(rows)} answers in {seconds:.0f} s ({crosscheck.CONCURRENCY} at a time)")
+    return 0
+
+
+LABEL_HELP = """For each claim: do the passages support it, by your own reading?
+Our verifier's rule: a passage states it or it follows directly; a wrong figure or period, or
+certainty the filing doesn't have ("will" for "may"), is not supported. Where you'd draw the
+line differently, label it your way and say why in a note: those notes tune the prompt.
+  y  supported      n  not supported      s  skip      q  quit (labels so far are saved)
+A note goes after y or n:  n hedge turned into a fact"""
+
+
+def _rag_label(run_file: str | None) -> int:
+    """Ask a person, claim by claim, whether the passages support it; save each verdict."""
+    settings = get_settings()
+    path = Path(run_file) if run_file else rag_eval_answers.latest_run(settings.data_dir / "evals")
+    if path is None or not path.exists():
+        print("No saved answer run: run `make rag-eval-answers` first.", file=sys.stderr)
+        return 1
+    run = rag_eval_answers.load_run(path)
+    if not any("claims" in row for row in run["results"]):
+        print(
+            f"{path.name} has no claim list (saved before labelling existed): "
+            "run `make rag-eval-answers` again.",
+            file=sys.stderr,
+        )
+        return 1
+    labels_file = rag_labels.labels_path(run["golden"])
+    labels = rag_labels.load_labels(labels_file)
+    todo = rag_labels.to_label(run, labels)
+    print(f"run:    {path}")
+    print(f"labels: {labels_file} ({sum(len(a.claims) for a in labels)} so far)\n")
+    if not todo:
+        print("Every claim in this run is labelled.")
+        return 0
+
+    print(LABEL_HELP)
+    added = 0
+    shown: dict[str, Any] | None = None
+    for n, item in enumerate(todo, start=1):
+        if item.row is not shown:  # a new answer: show it and its passages once
+            _print_for_labelling(item.row)
+            shown = item.row
+        judge = "supported" if item.judge_supported else "UNSUPPORTED"
+        print(f"\nclaim {n}/{len(todo)} (our judge: {judge}): {item.claim}")
+        key, note = _ask_label()
+        if key == "q":
+            break
+        if key == "s":
+            continue
+        rag_labels.add_label(labels, item, path.name, key == "y", note)
+        rag_labels.save_labels(labels_file, labels)  # after every label: quitting loses nothing
+        added += 1
+    print(
+        f"\n{added} new labels in {labels_file}. Review them (git diff), then: make rag-calibrate"
+    )
+    return 0
+
+
+def _print_for_labelling(row: dict[str, Any]) -> None:
+    passages = rag_generate.number_passages([(p["source"], p["text"]) for p in row["passages"]])
+    print(f"\n{'=' * 100}\nQUESTION: {row['question']}\n\nANSWER:\n{row['answer']}\n")
+    print(f"PASSAGES:\n{passages or '(none)'}\n{'-' * 100}")
+
+
+def _ask_label() -> tuple[str, str]:
+    """("y" | "n" | "s" | "q", note). End of input counts as quit."""
+    while True:
+        try:
+            reply = input("y / n / s / q > ").strip()
+        except EOFError:
+            return "q", ""
+        key, _, note = reply.partition(" ")
+        if key in ("y", "n", "s", "q"):
+            return key, note.strip()
+        print("Type y, n, s or q (and an optional note after y or n).")
+
+
+async def _rag_calibrate(golden: str) -> int:
+    """Re-judge every hand-labelled claim with the current verifier and compare with the labels."""
+    settings = get_settings()
+    path = rag_labels.labels_path(golden)
+    labels = rag_labels.load_labels(path)
+    if not labels:
+        print(f"No labels in {path}: label a run first (make rag-label).", file=sys.stderr)
+        return 1
+    count = sum(len(answer.claims) for answer in labels)
+    print(f"labels:   {path} ({count} claims in {len(labels)} answers)")
+    print(f"verifier: {settings.strong_model}, current prompt (judges.py VERIFY_PROMPT)\n")
+
+    verdicts = await rag_labels.rejudge(labels, settings)
+    differ = [v for v in verdicts if v.judge_supported != v.claim.supported]
+    if differ:
+        print("where the judge and your labels differ:")
+    for v in differ:
+        kind = "missed" if v.judge_supported else "too strict"
+        note = f"  (your note: {v.claim.note})" if v.claim.note else ""
+        print(f"  {kind:<10}  {v.claim.claim}{note}")
+
+    agreement = rag_labels.Agreement.count(verdicts)
+    rate, kappa = agreement.rate(), agreement.kappa()
+    agreed = f"{agreement.both_yes + agreement.both_no}/{agreement.total()}"
+    rate_text = "" if rate is None else f"  {rate:.0%}"
+    kappa_text = "-" if kappa is None else f"{kappa:.2f}"
+    print()
+    print(f"labelled claims            {agreement.total()}")
+    print(f"agreement                  {agreed}{rate_text}")
+    print(f"Cohen's kappa              {kappa_text}  (above about 0.6: good)")
+    print(f"missed (judge too lenient) {agreement.missed}  unsupported claims it let through")
+    print(f"too strict                 {agreement.too_strict}  supported claims it rejected")
+    if agreement.total() < 30:
+        print("\nFewer than 30 labels: a first look, not a verdict (EVALS.md, section 9).")
     return 0
 
 
@@ -800,6 +914,12 @@ def main(argv: list[str] | None = None) -> int:
         "crosscheck", help="re-score the last saved answer run with a second judge (DeepEval)"
     )
     cross.add_argument("run", nargs="?", help="a saved run file (default: the newest)")
+    label = rag_steps.add_parser("label", help="label the claims in a saved answer run by hand")
+    label.add_argument("run", nargs="?", help="a saved run file (default: the newest)")
+    calibrate = rag_steps.add_parser(
+        "calibrate", help="measure the faithfulness judge against the hand labels"
+    )
+    calibrate.add_argument("golden", nargs="?", default="nvda_10k", help="golden set name")
     args = parser.parse_args(argv)
     # A question can arrive as several words: typed without quotes, or split at the spaces by
     # an IDE run configuration. Either way it's one question.
@@ -834,6 +954,10 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_rag_golden_parts(args.golden))
     if args.command == "rag" and args.step == "crosscheck":
         return asyncio.run(_rag_crosscheck(args.run))
+    if args.command == "rag" and args.step == "label":
+        return _rag_label(args.run)
+    if args.command == "rag" and args.step == "calibrate":
+        return asyncio.run(_rag_calibrate(args.golden))
     return asyncio.run(_smoke(Tier(args.tier), args.effort, args.question))
 
 

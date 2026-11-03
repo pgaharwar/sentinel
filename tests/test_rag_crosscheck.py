@@ -14,7 +14,8 @@ from pydantic import BaseModel
 from sentinel.cli import main
 from sentinel.config import Settings, get_settings
 from sentinel.rag import crosscheck
-from sentinel.rag.crosscheck import Comparison, Scores, SentinelJudge, latest_run
+from sentinel.rag.crosscheck import Comparison, Scores, SentinelJudge
+from sentinel.rag.evaluate_answers import latest_run
 
 SETTINGS = Settings(_env_file=None)
 

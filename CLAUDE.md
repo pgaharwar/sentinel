@@ -58,6 +58,8 @@ Every change should make the concepts easier to follow, not harder.
 | RAG step 8, part 2: answer the golden set and judge the answers | `make rag-eval-answers` |
 | Draft missing question parts in a golden set (local; review the diff) | `make rag-golden-parts` |
 | Re-score the last answer run with a second judge (local; DeepEval) | `make rag-crosscheck` |
+| Label the last run's claims by hand (local; interactive) | `make rag-label` |
+| Measure the faithfulness judge against the labels (local) | `make rag-calibrate` |
 | SQL prompt in the app database | `make psql` |
 
 ## Code style: simple and readable
@@ -116,7 +118,8 @@ src/sentinel/
   tools.py           agent tools (return JSON or "Error: ..." text, never raise)
   rag/               RAG pipeline, one module per step (load, split, embed, store, search, rerank,
                      retrieve = search + rerank, generate, evaluate, judges,
-                     evaluate_answers, crosscheck (DeepEval, dev-only); golden/ question sets)
+                     evaluate_answers, crosscheck (DeepEval, dev-only), labels (hand labels,
+                     calibration); golden/ question sets, golden/labels/ hand labels)
   graphs/            LangGraph graphs (state.py holds state + RunContext; ask.py is the agent)
   api/               FastAPI app, routes, schemas
   cli.py             `sentinel config`, `sentinel smoke`, `sentinel rag ...`

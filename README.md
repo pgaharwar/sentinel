@@ -209,6 +209,18 @@ answers the two judges disagree on.
 make rag-eval-answers
 ```
 
+**Calibrating the judge:** `make rag-label` shows you each claim of the last run with its
+passages and asks whether they support it (y / n, with an optional note); your labels are saved
+with the answer and passages in `src/sentinel/rag/golden/labels/`, for review and commit. `make
+rag-calibrate` re-judges every labelled claim with the current verifier prompt and model and
+reports agreement, Cohen's kappa, and the claims it **missed** (let through) or was **too
+strict** on. Change the prompt, run it again, compare.
+
+```bash
+make rag-label        # interactive; q to stop, the next session resumes
+make rag-calibrate
+```
+
 ## API
 
 | Method | Path | Purpose |
@@ -259,7 +271,7 @@ changes or removes them. Editing a shared one changes its file in `.run/`: copy 
 | API (debug) | `uvicorn sentinel.api.app:app --port 8000` | Debug real requests. First run `docker compose stop app` so port 8000 is free; Postgres and Langfuse keep running in Docker |
 | smoke | `sentinel smoke` | Step through one real question, no server needed |
 | config | `sentinel config` | Check which models, efforts and keys the app will use |
-| **rag** folder: rag load, split, embed, similar, store, db, search, rerank, answer, eval, eval-answers | `sentinel rag <step> ...` | One per RAG step, grouped in the run menu (files in `.run/rag/`). Search and rerank need Postgres running and the filing stored; put a breakpoint in `search()`, `grade_passage()` or `generate()` to see each stage |
+| **rag** folder: rag load, split, embed, similar, store, db, search, rerank, answer, eval, eval-answers, golden-parts, crosscheck, label, calibrate | `sentinel rag <step> ...` | One per RAG step, grouped in the run menu (files in `.run/rag/`). Search and rerank need Postgres running and the filing stored; put a breakpoint in `search()`, `grade_passage()` or `generate()` to see each stage |
 | agent tests / all tests | pytest | Watch the agent loop on the scripted fake model: free, instant, repeatable |
 
 The `rag` configurations ask for the ticker and question each time you run them (PyCharm's

@@ -99,6 +99,7 @@ cases; the offline eval stops them from coming back.
 | `make rag-eval`: hit@5, MRR, recall@5, precision@5, nDCG@5, found-in-20 per stage | offline, retrieval, reference-based | code (evidence phrases) | built |
 | `make rag-eval-answers`: key facts, faithfulness, completeness, citations, full and partial refusals | offline, end-to-end | code + specialized LLM judges | built (judges not yet calibrated: gap G19) |
 | `make rag-crosscheck`: DeepEval as a second judge on the same saved answers, with agreement | offline, end-to-end | framework (DeepEval) | built (RAGAS on hold: section 12) |
+| `make rag-label` and `make rag-calibrate`: hand labels per claim; the faithfulness verifier measured against them (agreement, kappa, missed, too strict) | offline, judge calibration | humans | built (labels being collected: gap G19) |
 | Agent: right tools, rounds, errors | offline, end-to-end | code | planned |
 | Per-request scores (citations, faithfulness on a sample, cost, latency) | online, reference-free | code + LLM judge | planned |
 | Self-correction in the request (rewrite and re-search on weak retrieval; regenerate on unsupported claims) | in the request, reference-free | code + LLM judge | planned |
@@ -500,8 +501,36 @@ Before relying on a judge, label 30 to 100 examples by hand and measure agreemen
   so chance agreement `p_e` = 0.70 × 0.72 + 0.30 × 0.28 = 0.59; κ = (0.90 − 0.59) / 0.41 =
   **0.76**. Above about 0.6 is usually considered good agreement.
 
+Agreement hides *which* way the judge is wrong, and the two directions cost different things.
+Split the disagreements:
+
+- **Missed** (judge: supported; person: not): a hallucination the judge lets through. This is
+  the dangerous one; a judge that misses often makes faithfulness scores look better than the
+  answers are.
+- **Too strict** (judge: unsupported; person: supported): a false alarm. Annoying, and noisy
+  scores, but nothing bad gets through.
+
 Re-check after changing the judge prompt or model. Judges also vary between runs: use
 temperature 0 where the model allows it, and for important comparisons judge more than once.
+
+**Practical points.** Label the units the judge decides on (claims, for a claim verifier), not
+whole answers. Start with the cases most likely to be wrong (where two judges disagree, or where
+the judge said "unsupported"), but then label a fair share of the rest too: a set made only of
+hard cases makes the judge look worse than it is on everyday traffic. Store each label with
+everything it was judged on (the passages, not a pointer to a run that will be deleted), so the
+same labels can re-test every new prompt. Write a note on judgment calls ("a hedge turned into
+a fact"): those notes become the rules in the next judge prompt. If two people label, measure
+their agreement first: it's the ceiling the judge can reach.
+
+**In Sentinel** (`rag/labels.py`): `make rag-label` walks through the last saved answer run,
+shows each answer with its passages, and asks about every claim our extractor found, answers
+with an "unsupported" verdict first; each y / n (with an optional note) is saved straight away
+to `src/sentinel/rag/golden/labels/<set>.json`, with the answer and passages, for review and
+commit. `make rag-calibrate` re-judges every labelled claim with the **current** verifier
+prompt and model, one call per answer, and prints agreement, kappa, missed, too strict and
+each disagreement with your note. So the loop is: label, calibrate, change the prompt,
+calibrate again. Only our verifier is calibrated per claim; DeepEval extracts its own claims,
+which don't line up with ours, so it's compared per answer (`make rag-crosscheck`).
 
 ### Cost
 
@@ -729,7 +758,8 @@ Built by hand first (to learn what the numbers mean), one small PR at a time:
    check faithfulness (claims extracted blind, then verified) and completeness and refusal
    (question split blind, then each part checked). Cross-checked by a second judge,
    DeepEval (`make rag-crosscheck`), on the same saved answers; RAGAS is on hold (section 12).
-   Next: hand labels for the answers the judges disagree on, to calibrate them (gap G19).
+   Hand labels per claim (`make rag-label`) and a calibration report against them (`make
+   rag-calibrate`): built; next, label 30+ claims and tune the verifier prompt (gap G19).
 3. **Agent trajectories** (offline, code): cases gain expected tools; run the agent and score
    tool selection, rounds, errors and cost.
 4. **Per-request evals** (online): free checks on every request (citations, tool errors,
@@ -792,6 +822,8 @@ Built by hand first (to learn what the numbers mean), one small PR at a time:
 | Position / verbosity / self-preference bias | Judge biases toward an option's place, length, or its own model's style |
 | Calibration | Checking a judge against human labels before trusting it |
 | Cohen's kappa | Agreement between two raters, corrected for chance agreement |
+| Calibration (of a judge) | Measuring a judge's verdicts against human labels, then adjusting it until they agree |
+| Missed / too strict | A judge's two mistakes on "supported?": lets an unsupported claim through / rejects a supported one |
 | Guardrail | A check inside the request that can block or change the response |
 | Self-correction | Using a check inside the request to send work back (search again, regenerate) |
 | Query rewriting | Turning the user's question into better search queries before or after a weak search |

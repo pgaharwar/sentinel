@@ -22,7 +22,7 @@ operations**.
 | --- | --- | --- | --- | --- | --- |
 | G1 | hot path | `tools.py` `search_filings` | A database connection pool: every search opens a new connection | Connection storms and slower requests under load | `psycopg_pool` created at startup, sized in config |
 | G2 | hot path | `rag/store.py` `connect` | A query timeout | One slow query hangs the request that ran it | `statement_timeout` on every connection |
-| G3 | hot path | `rag/rerank.py` `rerank` | A shared limit on concurrent model calls: each search fires 20 at once | Several searches or users together hit provider rate limits (429) and cost spikes | A process-wide semaphore (later a shared limiter) |
+| G3 | hot path | `rag/rerank.py` `rerank`, `rag/labels.py` `rejudge` | A shared limit on concurrent model calls: each search fires 20 at once | Several searches or users together hit provider rate limits (429) and cost spikes | A process-wide semaphore (later a shared limiter) |
 | G4 | hot path | `graphs/ask.py` `agent` | A per-request token or cost budget; only tool rounds are capped | A question that searches several times costs several times as much, with no ceiling | A budget checked before expensive steps, with a clear "stopped at budget" answer |
 | G5 | hot path | `rag/generate.py` `format_passages`, `tools.py` `search_filings` | Marking retrieved text as untrusted data | Instructions inside a passage reach the model as plain text (prompt injection) | Passages wrapped and labelled as data; prompts say to ignore instructions in them; an eval case |
 | G6 | hot path | `api/routes.py` `prepare_run` | Authentication and per-user rate limits; `x-user-id` is trusted as sent | Anyone who reaches the API can use it and spend money | Authentication (Phase 6), per-user rate limits and quotas |
@@ -38,7 +38,7 @@ operations**.
 | G16 | quality | `rag/rerank.py` `parse_grade` | Structured output: a grade the code can't parse becomes 0 with a warning | Silent quality loss if the model's reply format changes | `with_structured_output`, plus a counter or alert on parse failures |
 | G17 | quality | `graphs/ask.py` `build_ask_graph` | A checkpointer: conversations aren't persisted | No memory across requests; a crashed run can't be resumed | A LangGraph Postgres checkpointer (Phase 4) |
 | G18 | operations | `scripts/init_env.py` | A secret manager: keys live in `.env` | Plain-text keys on disk; manual rotation | A secret manager in deployment (cloud secrets, Vault, Docker secrets) |
-| G19 | quality | `rag/judges.py` `verify_claims` | Judge calibration: the judges' verdicts haven't been compared with human labels | Faithfulness and refusal scores may be too lenient or too strict, and we wouldn't know | A second judge exists (`make rag-crosscheck`, DeepEval); still to do: hand-label 30+ answers, starting with the ones the judges disagree on, measure agreement (Cohen's kappa), adjust prompts or models |
+| G19 | quality | `rag/judges.py` `verify_claims` | Judge calibration: the judges' verdicts haven't been compared with human labels | Faithfulness and refusal scores may be too lenient or too strict, and we wouldn't know | A second judge exists (`make rag-crosscheck`, DeepEval) and the tooling to calibrate against people (`make rag-label`, `make rag-calibrate`); still to do: hand-label 30+ claims (the disagreements first, then a fair share of the rest), reach kappa above about 0.6, and calibrate the completeness and refusal judges the same way |
 
 ## Already production-grade
 

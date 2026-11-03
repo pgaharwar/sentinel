@@ -32,11 +32,9 @@ Why DeepEval and not RAGAS: see docs/EVALS.md, section 12 ("Sentinel's choice").
 from __future__ import annotations
 
 import asyncio
-import json
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 from langchain_core.language_models import BaseChatModel
@@ -112,17 +110,6 @@ class Comparison:
 
     def disagrees(self) -> bool:
         return False in (self.faithfulness_agrees(), self.relevance_agrees())
-
-
-def latest_run(folder: Path) -> Path | None:
-    """The newest saved `rag eval-answers` run, or None."""
-    runs = sorted(folder.glob("answers-*.json"))
-    return runs[-1] if runs else None
-
-
-def load_run(path: Path) -> dict[str, Any]:
-    run: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
-    return run
 
 
 async def deepeval_scores(row: dict[str, Any], judge: SentinelJudge) -> Scores:

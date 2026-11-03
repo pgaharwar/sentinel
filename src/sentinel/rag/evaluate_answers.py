@@ -157,6 +157,11 @@ def _result_row(r: AnswerResult) -> dict[str, Any]:
         "passages": [{"source": source_label(h), "text": h.text} for h in r.sources],
         "faithfulness": judgment.faithfulness(),
         "unsupported": judgment.unsupported(),
+        # Every claim with its verdict, so `rag label` can ask a person about each one.
+        "claims": [
+            {"claim": c.text, "supported": c.supported, "passage": c.passage}
+            for c in judgment.claims
+        ],
         "completeness": judgment.completeness(),
         "parts": [
             {"part": part, "status": str(status)}
@@ -166,3 +171,14 @@ def _result_row(r: AnswerResult) -> dict[str, Any]:
         "correct": r.correct(),
         "citations_valid": r.citations_valid(),
     }
+
+
+def latest_run(folder: Path) -> Path | None:
+    """The newest saved run, or None. File names sort by time: answers-<set>-<UTC time>.json."""
+    runs = sorted(folder.glob("answers-*.json"))
+    return runs[-1] if runs else None
+
+
+def load_run(path: Path) -> dict[str, Any]:
+    run: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    return run
