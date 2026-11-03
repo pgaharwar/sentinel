@@ -565,6 +565,16 @@ filing in the question's words ("freely available" for open-source models, "cons
   falling **without** "missed" rising. That's the rule `VERIFY_PROMPT` now has ("Judge meaning,
   not wording"), with "creates" for "is likely to impose" as its example of a hedge dropped.
 
+**After the fix** (`make rag-calibrate`, re-judging the 63 labels): 60/63 (95%), kappa 0.55,
+missed 0, too strict 3. "Constantly change" now passes; "freely available" still fails, and
+two claims that passed before now fail ("harder to plan and serve customers"; "smaller,
+less-capitalized customers" for the filing's "less-capitalized companies"). So the fix shows
+**no measurable gain**: a one- or two-claim swing is within the judge's own run-to-run
+variation, which a single calibration run can't separate from the prompt's effect. It was kept
+because the rule is right in principle and misses stayed at 0. Two things would make the next
+measurement trustworthy: **judge each labelled claim several times** and compare averages, and
+**more labelled unsupported claims**.
+
 ### Cost
 
 A judge's **output** is small (a few verdicts), but its **input** has to contain everything it
