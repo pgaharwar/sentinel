@@ -190,6 +190,15 @@ async def test_each_judge_sees_only_what_it_needs(judges: RuleJudges) -> None:
     assert verdict.skipped == []
 
 
+def test_statements_about_the_sources_are_not_claims() -> None:
+    # A refusal like "the provided passages do not include X" was extracted as a claim, then
+    # judged unsupported (no passage states it), scoring a correct refusal 0.00 faithful.
+    prompt = judges_module.CLAIMS_PROMPT
+    assert "statements about the sources" in prompt
+    assert "the provided passages do not include a transcript" in prompt
+    assert "I can't determine what the CEO said" in prompt
+
+
 async def test_pinned_parts_skip_the_splitter(judges: RuleJudges) -> None:
     pinned = ["H20 revenue", "the forecast"]
     verdict = await judge_answer(

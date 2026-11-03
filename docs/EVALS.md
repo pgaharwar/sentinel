@@ -326,6 +326,12 @@ verifier.
 > passage says officials *expressed an expectation* of 15% or more, with no regulation, so it's
 > overstated: not supported. **Faithfulness = 1/2.**
 
+**Only claims about the world count.** Statements about the sources ("the provided passages
+don't include a transcript") or about the answer itself ("I can't determine that") aren't
+facts to check against the passages; extracted as claims, they turn a correct refusal into a
+0.00 faithfulness score, because no passage *states* that it doesn't contain something.
+Sentinel's first real run hit exactly this; the claim extractor's prompt now excludes them.
+
 Faithfulness is not correctness: an answer can faithfully repeat a wrong passage. It catches
 **hallucination**, which is the main way RAG answers go wrong. Also called groundedness or
 "hallucination rate" (its complement).
