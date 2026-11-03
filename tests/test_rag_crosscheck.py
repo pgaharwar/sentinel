@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
@@ -102,6 +103,54 @@ async def test_deepeval_metrics_are_set_up_as_strictly_as_ours(
     assert scores == Scores(0.75, "faith reason", 0.75, "rel reason")
 
 
+async def test_the_two_metrics_run_at_the_same_time(
+    judge: SentinelJudge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    running, overlap = 0, 0
+
+    class SlowMetric:
+        def __init__(self, **kwargs: Any) -> None:
+            self.score, self.reason = 1.0, ""
+
+        async def a_measure(self, case: Any, _show_indicator: bool = True) -> float:
+            nonlocal running, overlap
+            running += 1
+            overlap = max(overlap, running)
+            await asyncio.sleep(0.01)
+            running -= 1
+            return 1.0
+
+    monkeypatch.setattr(crosscheck, "FaithfulnessMetric", SlowMetric)
+    monkeypatch.setattr(crosscheck, "AnswerRelevancyMetric", SlowMetric)
+    await crosscheck.deepeval_scores({"question": "Q?", "answer": "A", "passages": []}, judge)
+    assert overlap == 2
+
+
+async def test_compare_all_keeps_order_and_caps_concurrency(
+    judge: SentinelJudge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    running, peak = 0, 0
+
+    async def scores(row: dict[str, Any], judge: Any) -> Scores:
+        nonlocal running, peak
+        running += 1
+        peak = max(peak, running)
+        await asyncio.sleep(0.01 * (3 - int(row["question"][1])))  # later rows finish first
+        running -= 1
+        return Scores(1.0, "", 1.0, "")
+
+    monkeypatch.setattr(crosscheck, "deepeval_scores", scores)
+    rows = [
+        {"question": f"Q{n}", "faithfulness": 1.0, "completeness": 1.0, "has_answer": True}
+        for n in range(3)
+    ]
+    progress: list[int] = []
+    results = await crosscheck.compare_all(rows, judge, concurrency=2, on_done=progress.append)
+    assert [r.question for r in results] == ["Q0", "Q1", "Q2"]  # input order, not finish order
+    assert peak == 2
+    assert progress == [1, 2, 3]
+
+
 def test_latest_run_is_the_newest_file(tmp_path: Any) -> None:
     assert latest_run(tmp_path) is None
     for stamp in ("20261101-090000", "20261102-180000", "20261102-090000"):
@@ -161,6 +210,7 @@ def test_crosscheck_command(
     assert "faithfulness agreement   1/2  50%" in out  # the refusal isn't compared
     assert "relevance agreement      2/2  100%" in out
     assert "label these first (the judges disagree):\n  - Disputed?" in out
+    assert "3 answers in" in out and "(4 at a time)" in out
 
 
 def test_crosscheck_needs_a_saved_run(

@@ -701,7 +701,11 @@ metrics (task completion, tool correctness, goal accuracy, plan adherence); conv
 metrics; a `Synthesizer` for drafting golden questions.
 
 **How we run it:** a dev dependency, so it's not in the app's Docker image; `make
-rag-crosscheck` runs locally on the run saved by `make rag-eval-answers`. Its judge calls go
+rag-crosscheck` runs locally on the run saved by `make rag-eval-answers`. It's call-heavy: per
+answer, faithfulness makes about four calls in a row (claims, truths from every passage,
+verdicts, reason) and answer relevancy about three, on the strong model. Run one after another,
+16 answers took many minutes, so the two metrics run at the same time and four answers at
+once (`CONCURRENCY`, capped to stay under provider rate limits). Its judge calls go
 through `get_chat_model()` (a small adapter, `SentinelJudge`), so both judges use the same
 model. Its anonymous telemetry is switched off, and its auto-loading pytest plugin is disabled
 (it started telemetry on every test run). Adding it moved one existing package in the lock:
