@@ -532,6 +532,15 @@ each disagreement with your note. So the loop is: label, calibrate, change the p
 calibrate again. Only our verifier is calibrated per claim; DeepEval extracts its own claims,
 which don't line up with ours, so it's compared per answer (`make rag-crosscheck`).
 
+**AI-drafted labels.** Labelling every claim by hand is slow, so a common shortcut is to have a
+model draft the labels and a person review them. The catch: unreviewed drafts are a second
+judge, not ground truth, and two models can share the same blind spots, so calibration would
+only measure one model against another. Use a model from a different family to the judge, and
+have a person review at least every draft that disagrees with the judge or is a judgment call,
+plus a spot-check of the rest. Sentinel's first labels (`golden/labels/nvda_10k.json`, 63
+claims) were drafted this way by Claude against an OpenAI judge. Every note starts with `draft`
+(`draft, review:` on the 6 judgment calls) until a person confirms it.
+
 ### Cost
 
 A judge's **output** is small (a few verdicts), but its **input** has to contain everything it
