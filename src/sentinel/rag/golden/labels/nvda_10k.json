@@ -29,22 +29,22 @@
       {
         "claim": "Open-source models are freely available",
         "supported": true,
-        "note": "draft, review: 'freely available' paraphrases 'open-source ... broadly accessible' [1]; the wording comes from the question"
+        "note": "paraphrase: open-source models are freely available by definition, and [1] says they make AI 'broadly accessible'; the wording comes from the question"
       },
       {
         "claim": "Open-source models are high-quality",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "Open-source models make advanced AI capabilities broadly accessible",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "If developers adopt open-source models and deploy them on competitors’ platforms, demand for NVIDIA’s products and services could decline",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       }
     ]
   },
@@ -78,92 +78,92 @@
       {
         "claim": "Export rules constantly change.",
         "supported": true,
-        "note": "draft, review: [1] 'repeated changes', 'shifting and expanding' restrictions; 'constantly' comes from the question"
+        "note": "[1] 'repeated changes' and 'a series of shifting and expanding' restrictions: 'constantly' rewords the same frequency"
       },
       {
         "claim": "Changing export rules create recurring compliance burdens for NVIDIA.",
         "supported": false,
-        "note": "draft, review: [1] says changes are 'likely to impose' compliance burdens; stated as fact, and 'recurring' is added"
+        "note": "hedge dropped: [1] says changes are 'likely to impose' compliance burdens; 'recurring' is added"
       },
       {
         "claim": "Changing export rules make it harder for NVIDIA to plan and serve customers.",
         "supported": true,
-        "note": "draft, review: 'serve customers' is stated [1]; 'plan' follows from the uncertain scope and timing of rules [3], loosely"
+        "note": "follows from the uncertain scope and timing of the replacement rule [3] and the impact on serving overseas markets [1]"
       },
       {
         "claim": "Restrictions can require licenses.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "Restrictions can limit which products NVIDIA can serve customers with.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "Restrictions can limit which customers NVIDIA can serve.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "Restrictions can complicate technical support.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "Restrictions can complicate contractual obligations.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "Changing export rules may disrupt supply.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "Changing export rules may disrupt warehousing.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "Changing export rules may disrupt distribution.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "Changing export rules may create excess inventory.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "Changing export rules may create purchase obligations.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "Changing export rules may affect demand for NVIDIA products in China and other markets.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "The rules can encourage customers to choose competitors.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "The rules can encourage customers to develop their own solutions.",
         "supported": false,
-        "note": "draft, review: [3] lists customers developing their own solution as a risk if restrictions stay, not something the rules encourage; [4] 'design-out' is about dropping US chips"
+        "note": "[4] says controls encourage customers to 'design-out' U.S. chips, [3] lists customers developing their own solution as a risk; neither says the rules encourage it"
       },
       {
         "claim": "Possible foreign-government responses may further constrain NVIDIA’s operations and sales.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "Restrictions on downstream users may further constrain NVIDIA’s operations and sales.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       }
     ]
   },
@@ -197,7 +197,7 @@
       {
         "claim": "NVIDIA generated approximately $60 million in H20 revenue under the export licenses.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       }
     ]
   },
@@ -231,22 +231,22 @@
       {
         "claim": "The H20 export restrictions led NVIDIA to record a charge.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "The charge was $4.5 billion.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "The charge was recorded in the first quarter of fiscal year 2026.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "The charge was for excess inventory and purchase obligations.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       }
     ]
   },
@@ -280,7 +280,7 @@
       {
         "claim": "H200 chips shipped under the new licensing program are subject to a 25% tariff upon importation into the United States",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       }
     ]
   },
@@ -314,12 +314,12 @@
       {
         "claim": "USG officials expressed an expectation that the government would receive 15% or more of revenue from licensed product sales",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "No regulation codifying that requirement had been published",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       }
     ]
   },
@@ -353,7 +353,7 @@
       {
         "claim": "H200s must go through an inspection process in the United States before shipment to the customer in China.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       }
     ]
   },
@@ -387,17 +387,17 @@
       {
         "claim": "NVIDIA’s gross margin fell 3.9 percentage points, from 75.0% in fiscal 2025 to 71.1% in fiscal 2026.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "The decline was attributed to the transition from Hopper HGX systems to Blackwell full-scale datacenter solutions.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "The decline was attributed to a $4.5 billion charge for H20 excess inventory and purchase obligations.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       }
     ]
   },
@@ -431,7 +431,7 @@
       {
         "claim": "NVIDIA began shipping production units of its Blackwell Ultra platforms, including GB300, in the second quarter of fiscal year 2026.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       }
     ]
   },
@@ -465,42 +465,42 @@
       {
         "claim": "Smaller, less-capitalized customers may struggle to secure financing for large-scale infrastructure projects.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "Building out AI data centers also depends on access to energy.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "Building out AI data centers also depends on access to data-center capacity.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "Expanding energy supply involves complex, multi-year regulatory challenges.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "Expanding energy supply involves complex, multi-year technical challenges.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "Expanding energy supply involves complex, multi-year construction challenges.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "These constraints could delay deployments.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "These constraints could reduce the scale of AI adoption.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       }
     ]
   },
@@ -534,47 +534,47 @@
       {
         "claim": "NVIDIA says export controls could negatively affect its manufacturing locations.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "NVIDIA says export controls could negatively affect its testing locations.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "NVIDIA says export controls could negatively affect its warehousing locations and options.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "NVIDIA says export controls could limit its ability to serve overseas demand.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "Export controls could disrupt NVIDIA’s supply chain.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "Export controls could disrupt NVIDIA’s distribution chain.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "NVIDIA’s supply and distribution chain includes products warehoused in Hong Kong.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "NVIDIA’s supply and distribution chain includes products distributed from Hong Kong.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "Export controls could affect NVIDIA’s ability to ship products.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       }
     ]
   },
@@ -608,27 +608,27 @@
       {
         "claim": "NVIDIA’s sales were concentrated among a small number of direct and indirect customers.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "In fiscal year 2026, one direct customer accounted for 22% of total revenue.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "In fiscal year 2026, another direct customer accounted for 14% of total revenue.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "Both sales were primarily attributable to Compute & Networking.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "NVIDIA estimated that some indirect customers individually represented 10% or more of revenue.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       }
     ]
   },
@@ -662,17 +662,17 @@
       {
         "claim": "The H20 export restrictions led NVIDIA to incur a $4.5 billion charge in the first quarter of fiscal year 2026",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "The charge was for excess inventory and purchase obligations",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "Licensed H20 sales generated approximately $60 million in revenue",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       }
     ]
   },
@@ -706,7 +706,7 @@
       {
         "claim": "NVIDIA generated approximately $60 million in H20 revenue under the licenses.",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       }
     ]
   },
@@ -740,12 +740,12 @@
       {
         "claim": "NVIDIA reported fiscal year 2026 revenue of $215.9 billion",
         "supported": true,
-        "note": "draft: stated in the passage"
+        "note": ""
       },
       {
         "claim": "That is not a 2030 estimate",
         "supported": true,
-        "note": "draft, review: a statement about the passages (FY2026 revenue isn't a 2030 estimate), not a fact to verify"
+        "note": "a statement about the passages, true as stated; the claim extractor should have skipped it"
       }
     ]
   }

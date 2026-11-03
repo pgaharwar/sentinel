@@ -538,8 +538,31 @@ judge, not ground truth, and two models can share the same blind spots, so calib
 only measure one model against another. Use a model from a different family to the judge, and
 have a person review at least every draft that disagrees with the judge or is a judgment call,
 plus a spot-check of the rest. Sentinel's first labels (`golden/labels/nvda_10k.json`, 63
-claims) were drafted this way by Claude against an OpenAI judge. Every note starts with `draft`
-(`draft, review:` on the 6 judgment calls) until a person confirms it.
+claims) were made this way by Claude against an OpenAI judge: drafted, then the six judgment
+calls decided in a second pass, each with its reason in the note. **A person hasn't reviewed
+them yet**, so the results below are provisional; flip any label you disagree with and
+recalibrate.
+
+**First calibration** (run `answers-nvda_10k-20261103-043853`, the judge's verdicts in that
+run, against the 63 labels):
+
+| | label: supported | label: unsupported |
+| --- | --- | --- |
+| **judge: supported** | 59 | 0 (missed) |
+| **judge: unsupported** | 2 (too strict) | 2 |
+
+Agreement 61/63 (97%); kappa 0.65 (`p_e` = 0.94 × 0.97 + 0.06 × 0.03 = 0.91, so 97% is less
+impressive than it looks); **missed 0**, too strict 2. Both too-strict claims reword the
+filing in the question's words ("freely available" for open-source models, "constantly" for
+"repeated changes"), which the verifier treats as new facts. Two lessons:
+
+- **Few negatives make kappa fragile.** With only 2 unsupported claims among 63, one more
+  disagreement moves kappa by about 0.2, and "missed 0" rests on 2 examples. The label set
+  needs more unsupported claims (more runs, harder questions) before the numbers settle.
+- **The fix is targeted, and checked on the labels.** Tell the verifier that a rewording with
+  the same meaning is supported (including words taken from the question), while changes in
+  certainty, amount, period or scope are not; then `make rag-calibrate` must show "too strict"
+  falling **without** "missed" rising.
 
 ### Cost
 
