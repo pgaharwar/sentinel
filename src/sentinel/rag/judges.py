@@ -202,7 +202,7 @@ async def judge_answer(
     )
     claims = [(n, text) for n, texts in claims_by_sentence.items() for text in texts]
     verdicts, statuses = await asyncio.gather(
-        verify_claims([text for _, text in claims], passages, settings),
+        verify_claims([text for _, text in claims], format_passages(passages), settings),
         check_parts(question, question_parts, answer, settings),
     )
 
@@ -232,13 +232,16 @@ async def extract_claims(sentences: list[str], settings: Settings) -> dict[int, 
 
 # GAP G19: the judges' verdicts haven't been checked against human labels yet (calibration).
 async def verify_claims(
-    claims: list[str], passages: list[Hit], settings: Settings
+    claims: list[str], passages: str, settings: Settings
 ) -> dict[int, tuple[bool, int | None]]:
-    """Claim number -> (supported, passage). Strong tier. No claims, no call."""
+    """Claim number -> (supported, passage). Strong tier. No claims, no call.
+
+    `passages` are numbered as `format_passages()` writes them; taking text rather than search
+    hits lets `labels.py` re-judge the passages saved with a hand label."""
     if not claims:
         return {}
     numbered = "\n".join(f"[{n}] {claim}" for n, claim in enumerate(claims, 1))
-    prompt = f"Passages:\n\n{format_passages(passages) or '(none)'}\n\nClaims:\n{numbered}"
+    prompt = f"Passages:\n\n{passages or '(none)'}\n\nClaims:\n{numbered}"
     result = await _ask(Tier.STRONG, Verification, VERIFY_PROMPT, prompt, settings)
     return {v.claim: (v.supported, v.passage) for v in result.verdicts}
 

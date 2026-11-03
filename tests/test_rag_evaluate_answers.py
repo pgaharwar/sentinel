@@ -347,6 +347,12 @@ def test_eval_answers_command(
     run = json.loads(saved.read_text())
     assert [row["refusal"] for row in run["results"]] == ["partly", "yes"]
     assert run["results"][0]["passages"][0]["source"].startswith("NVDA 10-K filed")
+    claims = run["results"][0]["claims"]  # every claim with its verdict, for `rag label`
+    assert claims[0] == {
+        "claim": "Selling the H20 needs an export license [1].",
+        "supported": True,
+        "passage": 1,
+    }
     lines = out.splitlines()
     h20 = next(line for line in lines if "Does the H20 need" in line)
     assert h20.split()[:5] == ["yes", "1.00", "0.50", "relevant", "partly"]

@@ -924,6 +924,27 @@ seven strong-model calls per answer, so it checks four answers at a time and pri
 it took. Why DeepEval and not
 RAGAS, and what that costs: [`EVALS.md`](EVALS.md), section 12.
 
+**Calibrating the judge with hand labels** (`rag/labels.py`). Two judges agreeing doesn't make
+them right; a person's verdicts are the reference. Every saved run lists each answer's claims
+with our verifier's verdict, and:
+
+```bash
+make rag-label        # shows each answer and its passages; y / n per claim, optional note
+make rag-calibrate    # re-judges the labelled claims with the current verifier; agreement, kappa
+```
+
+- **Per claim, our verifier's unit.** Answers where our judge found an unsupported claim come
+  first; `q` stops, and the next session continues with what's left.
+- **Self-contained labels.** Each label is saved with its answer and passages in
+  `src/sentinel/rag/golden/labels/<set>.json` (committed, unlike the runs in `.data/`), so
+  `rag-calibrate` can re-test any new verifier prompt or model on them without regenerating
+  answers.
+- **Two kinds of mistake** are reported apart: **missed** (the judge let an unsupported claim
+  through: the dangerous one) and **too strict** (it rejected a supported claim).
+- Both run locally: labelling is interactive and writes into `src/`.
+
+Concepts: [`EVALS.md`](EVALS.md), section 9 ("Trusting the judge: calibration").
+
 The summary reports: correct (key facts), mean faithfulness and fully faithful answers, mean
 completeness, valid citations, answers citing a relevant passage, **correct refusals** on the
 questions with no answer, **false refusals** on the ones with an answer, and partial refusals.
