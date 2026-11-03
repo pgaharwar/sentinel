@@ -562,7 +562,8 @@ filing in the question's words ("freely available" for open-source models, "cons
 - **The fix is targeted, and checked on the labels.** Tell the verifier that a rewording with
   the same meaning is supported (including words taken from the question), while changes in
   certainty, amount, period or scope are not; then `make rag-calibrate` must show "too strict"
-  falling **without** "missed" rising.
+  falling **without** "missed" rising. That's the rule `VERIFY_PROMPT` now has ("Judge meaning,
+  not wording"), with "creates" for "is likely to impose" as its example of a hedge dropped.
 
 ### Cost
 

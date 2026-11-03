@@ -88,9 +88,15 @@ VERIFY_PROMPT = """You are a strict fact-checker for claims about companies' SEC
 
 You get numbered passages from the filings and numbered claims. For each claim, decide whether \
 a passage supports it: it states the claim, or the claim follows directly from it. Use the \
-passages only, never your own knowledge. Wrong figures, wrong periods, overstated certainty \
-("will" for "may", "takes" for "is expected to take") and facts in no passage are not \
-supported. For a supported claim, give the number of the passage that supports it."""
+passages only, never your own knowledge.
+
+Judge meaning, not wording: a claim that says the same thing in other words is supported, even \
+when its words come from the user's question rather than the passage ("constantly change" for \
+"repeated changes"). What changes the meaning is not supported: wrong figures, wrong periods, \
+overstated certainty ("will" for "may", "creates" for "is likely to impose"), wider or narrower \
+scope, and facts in no passage.
+
+For a supported claim, give the number of the passage that supports it."""
 
 
 class ClaimVerdict(BaseModel):
