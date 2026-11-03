@@ -199,6 +199,15 @@ def test_statements_about_the_sources_are_not_claims() -> None:
     assert "I can't determine what the CEO said" in prompt
 
 
+def test_the_verifier_judges_meaning_not_wording() -> None:
+    # Calibration found the verifier too strict on rewordings that take the question's words
+    # ("constantly change" for "repeated changes"); hedges dropped must still fail.
+    prompt = judges_module.VERIFY_PROMPT
+    assert "Judge meaning, not wording" in prompt
+    assert "words come from the user's question" in prompt
+    assert '"creates" for "is likely to impose"' in prompt
+
+
 async def test_pinned_parts_skip_the_splitter(judges: RuleJudges) -> None:
     pinned = ["H20 revenue", "the forecast"]
     verdict = await judge_answer(
