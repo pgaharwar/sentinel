@@ -111,6 +111,16 @@ ticker) returns an error message to
 the model instead of crashing the run, so the answer says what is missing. After
 `SENTINEL_MAX_TOOL_ROUNDS` rounds the model must answer with what it has.
 
+**Evaluate the agent:** run 11 golden questions through the agent, each with the tools a good
+run must call, and report per question whether those tools ran (plus any extra ones), the
+number of tool rounds, tool errors, tokens and time, then the totals. Run it after changing the
+prompt, a tool description, the model or the round cap. See
+[`docs/EVALS.md`](docs/EVALS.md#7-agent-metrics) for how to read it.
+
+```bash
+make agent-eval    # needs the stack up, API keys, and NVDA's 10-K stored for the filings questions
+```
+
 For a step-by-step walkthrough of one request (dependency injection, the graph's nodes and
 edges, how the model picks tools, why tool rounds are capped), see
 [`docs/HOW_ASK_WORKS.md`](docs/HOW_ASK_WORKS.md). For LangChain itself (messages, chat models,
@@ -272,6 +282,7 @@ changes or removes them. Editing a shared one changes its file in `.run/`: copy 
 | smoke | `sentinel smoke` | Step through one real question, no server needed |
 | config | `sentinel config` | Check which models, efforts and keys the app will use |
 | **rag** folder: rag load, split, embed, similar, store, db, search, rerank, answer, eval, eval-answers, golden-parts, crosscheck, label, calibrate | `sentinel rag <step> ...` | One per RAG step, grouped in the run menu (files in `.run/rag/`). Search and rerank need Postgres running and the filing stored; put a breakpoint in `search()`, `grade_passage()` or `generate()` to see each stage |
+| agent eval | `sentinel agent eval` | Run the agent's golden questions (needs keys, Postgres and NVDA's 10-K stored); break in `evaluate_case()` to inspect a trajectory |
 | agent tests / all tests | pytest | Watch the agent loop on the scripted fake model: free, instant, repeatable |
 
 The `rag` configurations ask for the ticker and question each time you run them (PyCharm's
