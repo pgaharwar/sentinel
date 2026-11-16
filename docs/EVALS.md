@@ -461,6 +461,26 @@ before trusting it. Every run is traced to Langfuse under one session (`agent-ev
 `agent-eval`), so a surprising row can be opened step by step. The scores themselves stay in the
 terminal for now; storing them in Langfuse is roadmap step 6.
 
+### The first run (2026-11-16)
+
+Fast tier (reasoning effort low), 11 questions, 59 s: tool selection 100%, no extra tools 91%,
+mean 1.0 rounds (max 2), the unknown ticker's error as expected, 67,697 tokens. Three readings:
+
+- **The one "extra" is defensible.** For "gross margin in fiscal 2026, and what drove it" the
+  agent took the figure from `get_financials` (structured XBRL data) and the explanation from
+  `search_filings`, in two rounds. That's arguably the *better* trajectory: figures from the
+  structured source, reasons from the text. "Extra" marks a cost to look at, not a mistake;
+  some cases want an "allowed" list next to "expected" for exactly this.
+- **Filings questions cost about 8x.** About 2,000 tokens for a quote or a figure, 15,000 to
+  20,000 for anything that calls `search_filings`: the reranker grades 20 passages with one
+  call each. That's where cost work pays (fewer candidates, one batched grading call, a
+  cross-encoder), and the retrieval eval says whether quality survives it.
+- **A perfect score is a warning, not a win.** Every case passes, so this set can catch a
+  regression but can't show an improvement: it's at its **ceiling**. The next cases should be
+  ones the agent can get wrong: company names instead of tickers, vague questions ("how is
+  NVIDIA doing?"), two-step questions (H20 revenue as a share of total revenue), and a filing
+  question for a company whose filings aren't indexed.
+
 ---
 
 ## 8. Operational metrics

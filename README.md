@@ -4,7 +4,7 @@ A financial research agent built on LangGraph. It answers questions about public
 companies through an API, will run research on its own on a schedule or when events fire, and
 will expose its tools as an MCP server.
 
-**Status:** Phase 2 of 10: a tool-calling research agent over SEC EDGAR and Finnhub data. See [`DESIGN.md`](DESIGN.md) for the architecture and
+**Status:** Phase 3 of 10: a tool-calling research agent over SEC EDGAR and Finnhub data, with RAG over filings (hybrid search, reranking, cited answers) and evaluations of retrieval, answers, judges and the agent's steps. See [`DESIGN.md`](DESIGN.md) for the architecture and
 roadmap, and [`CLAUDE.md`](CLAUDE.md) for contribution rules.
 
 The tools work for any company that files with the SEC. Coverage (companies followed closely,
