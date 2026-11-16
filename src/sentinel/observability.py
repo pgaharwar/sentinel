@@ -100,8 +100,11 @@ def run_config(
     metadata: dict[str, Any] = {
         "langfuse_user_id": user_id,
         "langfuse_tags": all_tags,
-        "request_id": request_id,
     }
+    # Only values that exist: Langfuse warns about every None it is asked to propagate, and
+    # runs outside the API (CLI, evals) have no request id.
+    if request_id:
+        metadata["request_id"] = request_id
     if session_id:
         metadata["langfuse_session_id"] = session_id
     config: RunnableConfig = {
