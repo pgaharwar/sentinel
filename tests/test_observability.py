@@ -60,3 +60,14 @@ async def test_usage_counts_model_calls_made_inside_other_steps() -> None:
 
 def test_usage_is_zero_when_nothing_was_called() -> None:
     assert total_usage(UsageMetadataCallbackHandler())["total_tokens"] == 0
+
+
+def test_run_config_leaves_out_ids_it_does_not_have() -> None:
+    # Langfuse warns about every None metadata value, once per run (noise in `agent eval`).
+    settings = Settings(_env_file=None)
+    bare = run_config(settings, run_name="t", user_id="u")
+    assert "request_id" not in bare["metadata"]
+    assert "langfuse_session_id" not in bare["metadata"]
+    full = run_config(settings, run_name="t", user_id="u", request_id="r1", session_id="s1")
+    assert full["metadata"]["request_id"] == "r1"
+    assert full["metadata"]["langfuse_session_id"] == "s1"
