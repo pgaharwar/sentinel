@@ -61,7 +61,7 @@ cells of this table.
 | **Unit tests** | Does the code do what it says? (fake models, no network) | `make check`, every commit and in CI |
 | **Smoke test** | Does the whole thing *run* with real services? One request, no score. | `make smoke`: one real question through the agent |
 | **Offline eval: component** | How good is one stage, on known questions? | `make rag-eval`: retrieval only, 14 questions |
-| **Offline eval: end-to-end** | How good are the final answers, on known questions? | `make rag-eval-answers` (answer quality); `make agent-eval` (the agent's steps: tools, arguments, rounds, errors, 17 questions) |
+| **Offline eval: end-to-end** | How good are the final answers, on known questions? | `make rag-eval-answers` (answer quality); `make agent-eval` (the agent's steps and goal: tools, arguments, rounds, errors, key facts, groundedness; 17 questions) |
 | **Regression eval** | Did a change make anything worse? (an offline eval compared with the last run) | `make rag-eval` and `make agent-eval` before and after a change |
 | **Online eval** | How good is each live answer, without knowing the right answer? | planned (per-request scores in Langfuse) |
 | **Human review** | Do people agree with the scores? | planned (Langfuse annotation queues) |
@@ -441,6 +441,9 @@ reads the message history afterwards (`sentinel.graphs.evaluate`):
 
 | Column / line | Computed from | Reads as |
 | --- | --- | --- |
+| `goal` yes / NO | right tools and arguments, errors as expected, every key fact in the answer, every claim grounded | **goal accuracy**: was the job done, not only the steps |
+| `facts` found / all | each of the case's `facts` appears in the answer (code; " \| " between spellings) | wrong or missing figures |
+| `ground` | share of the answer's claims a tool result supports (judges; `-` when no tool ran or the answer makes no claims) | answers from memory, or overstated tool data |
 | `tools` ok / miss | expected tools ⊆ tools that ran (a **superset** match: any order, repeats fine) | `miss` = it answered without data it needed: the serious failure |
 | `extra` | tools that ran but were neither expected nor allowed | cost and latency; often an unclear prompt or tool description |
 | `args` ok / miss / - | each expected argument value appears in some tool call (`-`: the case expects none) | **tool-call accuracy**: `miss` = the right tool for the wrong company or period, which still gives a wrong answer |
@@ -453,6 +456,27 @@ good run whether the two `get_financials` calls happen in one round or two. Exac
 checks, and checks on every argument of every call, break on that kind of harmless variation.
 Argument checks are therefore targeted: only the values that decide whether the data is the
 right data (the company, the period).
+
+**Goal accuracy: checking the answer, not only the steps.** Right steps don't guarantee a right
+answer: the agent can search the filings and then answer from memory, or find H20 revenue but
+never turn it into a share of total revenue. So the final answer gets two checks, both reused
+from the RAG answer eval (section 6):
+
+- **Key facts** (code): `"facts": ["$60 million | $60M"]`, like the RAG golden set. Only for
+  facts that don't move: a filing's figures, a link's domain (`sec.gov`), never a stock price.
+- **Grounded** (judges): the answer's claims are extracted without the evidence, then verified
+  against it, where the evidence is **every tool result** of the run (each labelled with its
+  call, such as `get_financials {"ticker": "NVDA"}`). A figure the agent states that no tool
+  returned is ungrounded, which is exactly what the system prompt forbids. Not judged when no
+  tool ran (a concept question: general knowledge is the point), or when the answer makes no
+  claims (it only says what's missing, as the Intel case should).
+
+The judges cost two calls per answer (fast tier to extract, strong to verify), aren't counted
+in the agent's tokens or seconds, and carry the same calibration caveat as everywhere else
+(gap G19). Frameworks call this agent goal accuracy (RAGAS) or task completion (DeepEval); they
+usually judge the answer against a written reference. We check it against what the agent's own
+tools returned, which needs no reference answer and catches the agent-specific failure:
+ignoring the evidence it fetched.
 
 **Cases built to fail.** The first set passed 100% (below), so it could catch a regression but
 not show an improvement. Six harder cases were added: a company name instead of a ticker
@@ -873,7 +897,8 @@ Built by hand first (to learn what the numbers mean), one small PR at a time:
    rag-calibrate`): built; next, label 30+ claims and tune the verifier prompt (gap G19).
 3. ~~**Agent trajectories**~~ (built): `make agent-eval` runs 17 questions with expected tools
    through the agent and scores tool selection, extra tools, arguments (right company and
-   period), rounds, errors and cost (section 7).
+   period), rounds, errors, cost and goal accuracy (key facts, claims grounded in the tool
+   results) (section 7).
 4. **Per-request evals** (online): free checks on every request (citations, tool errors,
    cost, latency, best reranker grade) and a sampled faithfulness judge, sent to Langfuse as
    scores on the trace, after the response.
@@ -923,6 +948,7 @@ Built by hand first (to learn what the numbers mean), one small PR at a time:
 | Noise sensitivity | How often irrelevant passages cause wrong claims |
 | Trajectory | The sequence of steps and tool calls an agent took |
 | Tool-call accuracy | Right tools with the right arguments |
+| Goal accuracy / task completion | Did the agent's final answer do what was asked (here: right steps, key facts, every claim grounded in its tool results) |
 | LLM as judge | A model scoring outputs against a criterion |
 | Rubric | Written criteria and anchors for each score level |
 | Specialized judges | Several judges, each checking a different criterion with its own prompt |

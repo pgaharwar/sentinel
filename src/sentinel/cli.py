@@ -850,7 +850,10 @@ async def _agent_eval(golden: str) -> int:
         f"(reasoning effort: {settings.effort_for(Tier.FAST)})   "
         f"max tool rounds: {settings.max_tool_rounds}\n"
     )
-    print(f"{'tools':5} {'args':4} {'rounds':>6} {'errors':>6} {'tokens':>7} {'secs':>5}  question")
+    print(
+        f"{'goal':4} {'tools':5} {'args':4} {'facts':5} {'ground':>6} {'rounds':>6} "
+        f"{'errors':>6} {'tokens':>7} {'secs':>5}  question"
+    )
 
     started = time.perf_counter()
     results = []
@@ -863,12 +866,16 @@ async def _agent_eval(golden: str) -> int:
             print(f"{'FAIL':5}  {type(exc).__name__}: {exc}  ({case.question[:50]})")
             continue
         results.append(result)
+        goal = "yes" if result.goal_met() else "NO"
         verdict = "miss" if result.missing else "ok"
         args = "-" if not case.expected_args else "miss" if result.wrong_args else "ok"
+        found = result.facts_found()
+        facts = f"{sum(found)}/{len(found)}" if found else "-"
+        ground = "-" if result.grounded is None else f"{result.grounded:.2f}"
         errors = f"{result.errors}{'' if agent_eval.error_ok(result) else '!'}"
         print(
-            f"{verdict:5} {args:4} {result.rounds:6} {errors:>6} {result.tokens:7,} "
-            f"{result.seconds:5.1f}  {case.question[:70]}"
+            f"{goal:4} {verdict:5} {args:4} {facts:5} {ground:>6} {result.rounds:6} "
+            f"{errors:>6} {result.tokens:7,} {result.seconds:5.1f}  {case.question[:60]}"
         )
         notes = [f"called: {', '.join(result.called) or '(none)'}"]
         if result.missing:
@@ -878,7 +885,12 @@ async def _agent_eval(golden: str) -> int:
         if result.wrong_args:
             tickers = ", ".join(result.args.get("ticker", [])) or "none"
             notes.append(f"args not used: {', '.join(result.wrong_args)} (tickers: {tickers})")
-        print(f"{'':40}{'   '.join(notes)}")
+        missing_facts = [f for f, ok in zip(case.facts, found, strict=True) if not ok]
+        if missing_facts:
+            notes.append(f"facts missing: {', '.join(missing_facts)}")
+        print(f"{'':58}{'   '.join(notes)}")
+        for claim in result.ungrounded:
+            print(f"{'':58}not in any tool result: {claim}")
     seconds = time.perf_counter() - started
 
     if not results:
@@ -891,7 +903,9 @@ async def _agent_eval(golden: str) -> int:
     tokens = sum(r.tokens for r in results)
     selection = agent_eval.tool_selection_rate(results)
     traces = f"Langfuse session {session_id}" if tracing_configured(settings) else "(tracing off)"
-    print(f"\ntool selection:  {selection:.0%} called every expected tool")
+    goals_met, _ = agent_eval.goal_rate(results)
+    print(f"\ngoal met:        {goals_met}/{n} (right steps, key facts, every claim grounded)")
+    print(f"tool selection:  {selection:.0%} called every expected tool")
     print(f"no extra tools:  {agent_eval.no_extra_rate(results):.0%}")
     args_ok, args_checked = agent_eval.args_rate(results)
     print(f"right arguments: {args_ok}/{args_checked} questions (right company, period)")
