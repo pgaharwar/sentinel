@@ -61,7 +61,7 @@ cells of this table.
 | **Unit tests** | Does the code do what it says? (fake models, no network) | `make check`, every commit and in CI |
 | **Smoke test** | Does the whole thing *run* with real services? One request, no score. | `make smoke`: one real question through the agent |
 | **Offline eval: component** | How good is one stage, on known questions? | `make rag-eval`: retrieval only, 14 questions |
-| **Offline eval: end-to-end** | How good are the final answers, on known questions? | `make rag-eval-answers` (answer quality); `make agent-eval` (the agent's steps: tools, rounds, errors, 11 questions) |
+| **Offline eval: end-to-end** | How good are the final answers, on known questions? | `make rag-eval-answers` (answer quality); `make agent-eval` (the agent's steps: tools, arguments, rounds, errors, 17 questions) |
 | **Regression eval** | Did a change make anything worse? (an offline eval compared with the last run) | `make rag-eval` and `make agent-eval` before and after a change |
 | **Online eval** | How good is each live answer, without knowing the right answer? | planned (per-request scores in Langfuse) |
 | **Human review** | Do people agree with the scores? | planned (Langfuse annotation queues) |
@@ -432,22 +432,37 @@ the profile call as unnecessary.
 ### What `make agent-eval` measures
 
 The golden set (`src/sentinel/graphs/golden/agent.json`) gives each question the tools a good
-run must call, and an optional `"expects_error": true` when a tool failing *is* the test (an
-unknown ticker). The real agent answers each question, and code reads the message history
-afterwards (`sentinel.graphs.evaluate`):
+run must call, and three optional fields: `"expects_error": true` when a tool failing *is* the
+test (an unknown ticker, a company whose filings aren't indexed); `"allowed_tools"`, tools that
+are fine but not required; and `"expected_args"`, values some tool call must use, such as
+`{"ticker": "MU"}` for "Micron Technology" (a list needs every value; " | " separates
+acceptable spellings, as in `"GOOGL | GOOG"`). The real agent answers each question, and code
+reads the message history afterwards (`sentinel.graphs.evaluate`):
 
 | Column / line | Computed from | Reads as |
 | --- | --- | --- |
 | `tools` ok / miss | expected tools ⊆ tools that ran (a **superset** match: any order, repeats fine) | `miss` = it answered without data it needed: the serious failure |
-| `extra` | tools that ran but weren't expected | cost and latency; often an unclear prompt or tool description |
+| `extra` | tools that ran but were neither expected nor allowed | cost and latency; often an unclear prompt or tool description |
+| `args` ok / miss / - | each expected argument value appears in some tool call (`-`: the case expects none) | **tool-call accuracy**: `miss` = the right tool for the wrong company or period, which still gives a wrong answer |
 | `rounds` | AI messages that asked for tools | efficiency; hitting `SENTINEL_MAX_TOOL_ROUNDS` means it was forced to answer |
 | `errors` | tool results starting with `Error:` | `!` = an error the case didn't expect, or no error where it did |
 | `tokens`, `secs` | every model call in the run (the reranker inside `search_filings` included) | cost per question |
 
 Why a superset match and not the exact sequence: "compare AMD's and NVIDIA's net income" is a
-good run whether the two `get_financials` calls happen in one round or two. Exact-sequence and
-argument checks break on that kind of harmless variation; they're worth adding for a step whose
-order really matters.
+good run whether the two `get_financials` calls happen in one round or two. Exact-sequence
+checks, and checks on every argument of every call, break on that kind of harmless variation.
+Argument checks are therefore targeted: only the values that decide whether the data is the
+right data (the company, the period).
+
+**Cases built to fail.** The first set passed 100% (below), so it could catch a regression but
+not show an improvement. Six harder cases were added: a company name instead of a ticker
+("Micron Technology"), a description instead of a name ("the company that makes the iPhone"),
+a company with two share classes (Alphabet: GOOGL or GOOG), a quarter instead of a year (the
+`period` argument), a two-step question (H20 revenue as a share of total revenue), and a filings
+question for a company that isn't indexed (Intel: the right behaviour is to search, get "no
+passages found", and say so). That last case assumes INTC's filings aren't stored. Not yet
+covered: vague questions ("how is NVIDIA doing?"), where several tool choices are good; that
+needs an "any of these" expectation.
 
 When to run it: after changing the system prompt, a tool's description, the model or its
 reasoning effort, or `SENTINEL_MAX_TOOL_ROUNDS`. After a RAG change (chunking, embeddings,
@@ -856,8 +871,9 @@ Built by hand first (to learn what the numbers mean), one small PR at a time:
    DeepEval (`make rag-crosscheck`), on the same saved answers; RAGAS is on hold (section 12).
    Hand labels per claim (`make rag-label`) and a calibration report against them (`make
    rag-calibrate`): built; next, label 30+ claims and tune the verifier prompt (gap G19).
-3. ~~**Agent trajectories**~~ (built): `make agent-eval` runs 11 questions with expected tools
-   through the agent and scores tool selection, extra tools, rounds, errors and cost (section 7).
+3. ~~**Agent trajectories**~~ (built): `make agent-eval` runs 17 questions with expected tools
+   through the agent and scores tool selection, extra tools, arguments (right company and
+   period), rounds, errors and cost (section 7).
 4. **Per-request evals** (online): free checks on every request (citations, tool errors,
    cost, latency, best reranker grade) and a sampled faithfulness judge, sent to Langfuse as
    scores on the trace, after the response.

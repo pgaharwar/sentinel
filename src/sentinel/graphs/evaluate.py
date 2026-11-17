@@ -12,7 +12,13 @@ We run the real agent on each question and read its message history afterwards:
 
 - **Tool selection**: every expected tool was called (missing tools are the serious failure:
   the agent answered without the data). Extra tools are reported separately: they cost time and
-  tokens, and often mean the prompt or a tool description is unclear.
+  tokens, and often mean the prompt or a tool description is unclear. A case can list
+  `allowed_tools`: fine to call, not required (figures from `get_financials` for a question the
+  10-K also answers), so they don't count as extra.
+- **Arguments** (tool-call accuracy): `expected_args` names values some tool call must use,
+  such as `{"ticker": "MU"}` for "Micron Technology" or `{"period": "quarterly"}`. A list needs
+  every value (`{"ticker": ["AMD", "NVDA"]}`); " | " separates acceptable spellings
+  (`"GOOGL | GOOG"`). The right tool with the wrong company is still a wrong answer.
 - **Rounds**: how many times the model asked for tools. More rounds is slower and costlier; a
   run that hits `max_tool_rounds` was forced to answer with what it had.
 - **Tool errors**: tool results starting with "Error:" (our tools return errors as text, never
@@ -21,9 +27,9 @@ We run the real agent on each question and read its message history afterwards:
 - **Cost**: tokens of every model call in the run (reranker calls inside `search_filings`
   included) and wall time.
 
-Matching is a **superset** check: the expected tools must all appear, in any order, any number
-of times. Stricter versions (exact sequence, exact arguments) break on harmless variation, such
-as asking for two companies' figures in one round or in two.
+Matching is a **superset** check: the expected tools and arguments must all appear, in any
+order, any number of times. Stricter versions (exact sequence, exact argument sets) break on
+harmless variation, such as asking for two companies' figures in one round or in two.
 
 All of this is judged by code, from the messages: no model as judge, so it's cheap and
 deterministic given a run. The runs themselves use the real model, so results vary a little
@@ -42,7 +48,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from langchain_core.callbacks import UsageMetadataCallbackHandler
-from langchain_core.messages import AnyMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
 
 from sentinel.config import Settings
 from sentinel.graphs.ask import build_ask_graph, tool_rounds, tools_used
@@ -57,6 +63,9 @@ class Case:
     question: str
     expected_tools: list[str]  # empty = a good run calls no tools (a concept question)
     expects_error: bool = False  # the case tests what the agent does when a tool fails
+    allowed_tools: list[str] = field(default_factory=list)  # fine to call, not required
+    # Argument name -> the values some tool call must use; " | " separates spellings.
+    expected_args: dict[str, list[str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -65,24 +74,63 @@ class CaseResult:
     called: list[str]  # tools that ran, in order (repeats included)
     rounds: int
     errors: int  # tool results that start with "Error:"
+    args: dict[str, list[str]] = field(default_factory=dict)  # values each argument was given
     tokens: int = 0  # all model calls in the run
     seconds: float = 0.0
     missing: list[str] = field(init=False)
     extra: list[str] = field(init=False)
+    wrong_args: list[str] = field(init=False)  # expected "name=value" no call used
 
     def __post_init__(self) -> None:
         unique = set(self.called)
+        fine = set(self.case.expected_tools) | set(self.case.allowed_tools)
         self.missing = [t for t in self.case.expected_tools if t not in unique]
-        self.extra = sorted(unique - set(self.case.expected_tools))
+        self.extra = sorted(unique - fine)
+        self.wrong_args = [
+            f"{name}={value}"
+            for name, values in self.case.expected_args.items()
+            for value in values
+            if not arg_used(value, self.args.get(name, []))
+        ]
 
 
 def load_cases(path: Path) -> list[Case]:
-    """Read a golden set: a JSON list of {"question", "expected_tools", "expects_error"?}."""
+    """Read a golden set: a JSON list of {"question", "expected_tools", "expects_error"?,
+    "allowed_tools"?, "expected_args"?}. An argument's value may be one string or a list."""
     rows = json.loads(path.read_text(encoding="utf-8"))
     return [
-        Case(row["question"], row["expected_tools"], row.get("expects_error", False))
+        Case(
+            row["question"],
+            row["expected_tools"],
+            row.get("expects_error", False),
+            row.get("allowed_tools", []),
+            {
+                name: value if isinstance(value, list) else [value]
+                for name, value in row.get("expected_args", {}).items()
+            },
+        )
         for row in rows
     ]
+
+
+def arg_used(expected: str, given: list[str]) -> bool:
+    """Was one of the expected spellings ("GOOGL | GOOG") given? Case and spaces ignored."""
+    spellings = {s.strip().lower() for s in expected.split(" | ")}
+    return any(value.strip().lower() in spellings for value in given)
+
+
+def call_args(messages: list[AnyMessage]) -> dict[str, list[str]]:
+    """Argument name -> every text value the model passed for it, since the latest question."""
+    args: dict[str, list[str]] = {}
+    for message in reversed(messages):
+        if isinstance(message, HumanMessage):
+            break
+        if isinstance(message, AIMessage):
+            for call in message.tool_calls:
+                for name, value in call["args"].items():
+                    if isinstance(value, str):
+                        args.setdefault(name, []).append(value)
+    return args
 
 
 def tool_errors(messages: list[AnyMessage]) -> int:
@@ -103,6 +151,7 @@ def score_run(case: Case, messages: list[AnyMessage]) -> CaseResult:
         called=tools_used(messages),
         rounds=tool_rounds(messages),
         errors=tool_errors(messages),
+        args=call_args(messages),
     )
 
 
@@ -143,6 +192,12 @@ def no_extra_rate(results: list[CaseResult]) -> float:
     if not results:
         return 0.0
     return sum(1 for r in results if not r.extra) / len(results)
+
+
+def args_rate(results: list[CaseResult]) -> tuple[int, int]:
+    """(questions with every expected argument, questions that expect any)."""
+    checked = [r for r in results if r.case.expected_args]
+    return sum(1 for r in checked if not r.wrong_args), len(checked)
 
 
 def error_ok(result: CaseResult) -> bool:

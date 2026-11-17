@@ -850,7 +850,7 @@ async def _agent_eval(golden: str) -> int:
         f"(reasoning effort: {settings.effort_for(Tier.FAST)})   "
         f"max tool rounds: {settings.max_tool_rounds}\n"
     )
-    print(f"{'tools':5} {'rounds':>6} {'errors':>6} {'tokens':>7} {'secs':>5}  question")
+    print(f"{'tools':5} {'args':4} {'rounds':>6} {'errors':>6} {'tokens':>7} {'secs':>5}  question")
 
     started = time.perf_counter()
     results = []
@@ -864,9 +864,10 @@ async def _agent_eval(golden: str) -> int:
             continue
         results.append(result)
         verdict = "miss" if result.missing else "ok"
+        args = "-" if not case.expected_args else "miss" if result.wrong_args else "ok"
         errors = f"{result.errors}{'' if agent_eval.error_ok(result) else '!'}"
         print(
-            f"{verdict:5} {result.rounds:6} {errors:>6} {result.tokens:7,} "
+            f"{verdict:5} {args:4} {result.rounds:6} {errors:>6} {result.tokens:7,} "
             f"{result.seconds:5.1f}  {case.question[:70]}"
         )
         notes = [f"called: {', '.join(result.called) or '(none)'}"]
@@ -874,7 +875,10 @@ async def _agent_eval(golden: str) -> int:
             notes.append(f"missing: {', '.join(result.missing)}")
         if result.extra:
             notes.append(f"extra: {', '.join(result.extra)}")
-        print(f"{'':35}{'   '.join(notes)}")
+        if result.wrong_args:
+            tickers = ", ".join(result.args.get("ticker", [])) or "none"
+            notes.append(f"args not used: {', '.join(result.wrong_args)} (tickers: {tickers})")
+        print(f"{'':40}{'   '.join(notes)}")
     seconds = time.perf_counter() - started
 
     if not results:
@@ -889,6 +893,8 @@ async def _agent_eval(golden: str) -> int:
     traces = f"Langfuse session {session_id}" if tracing_configured(settings) else "(tracing off)"
     print(f"\ntool selection:  {selection:.0%} called every expected tool")
     print(f"no extra tools:  {agent_eval.no_extra_rate(results):.0%}")
+    args_ok, args_checked = agent_eval.args_rate(results)
+    print(f"right arguments: {args_ok}/{args_checked} questions (right company, period)")
     print(
         f"rounds:          mean {sum(rounds) / n:.1f}, max {max(rounds)}; "
         f"{capped} hit the cap of {settings.max_tool_rounds}"
