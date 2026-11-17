@@ -114,7 +114,9 @@ the model instead of crashing the run, so the answer says what is missing. After
 **Evaluate the agent:** run 17 golden questions through the agent, each with the tools a good
 run must call (and, where it matters, the company or period it must ask for), and report per
 question whether those tools ran (plus any extra ones), whether the arguments were right, the
-number of tool rounds, tool errors, tokens and time, then the totals. It assumes NVIDIA's 10-K
+number of tool rounds, tool errors, tokens and time, and whether the **goal was met**: the
+answer has the case's key facts, and the judges find every claim in it backed by a tool result
+(two judge calls per answer). Then the totals. It assumes NVIDIA's 10-K
 is stored and Intel's isn't (one case checks what the agent does with unindexed filings). Run it after changing the
 prompt, a tool description, the model or the round cap. See
 [`docs/EVALS.md`](docs/EVALS.md#7-agent-metrics) for how to read it.

@@ -1,4 +1,4 @@
-"""Agent evaluation: scoring a run's tools, rounds and errors, and the `agent eval` command."""
+"""Agent evaluation: scoring a run's steps and goal, and the `agent eval` command."""
 
 from __future__ import annotations
 
@@ -21,11 +21,16 @@ from sentinel.graphs.evaluate import (
     args_rate,
     error_ok,
     evaluate_case,
+    final_answer,
+    goal_rate,
+    grounding,
     load_cases,
     no_extra_rate,
     score_run,
+    tool_results,
 )
 from sentinel.tools import TOOLS
+from test_rag_evaluate_answers import RuleJudges
 
 QUOTE = {
     "c": 190.5,
@@ -159,10 +164,90 @@ async def test_evaluate_case_runs_the_agent(monkeypatch: pytest.MonkeyPatch) -> 
         ]
     )
     monkeypatch.setattr(ask, "get_chat_model", lambda *a, **k: model)
-    case = Case("What is NVIDIA's stock price?", ["get_stock_quote"])
+    rules = use_judges(monkeypatch)
+    case = Case("What is NVIDIA's stock price?", ["get_stock_quote"], facts=["$190.50"])
     result = await evaluate_case(case, get_settings(), "agent-eval-test")
     assert result.called == ["get_stock_quote"]
     assert (result.rounds, result.errors, result.missing) == (1, 0, [])
+    assert result.answer == "NVDA is at $190.50."
+    assert result.grounded == 1.0 and result.goal_met()
+    verify = [prompt for _, schema, prompt in rules.calls if schema == "Verification"]
+    assert '[1] get_stock_quote {"ticker": "NVDA"}' in verify[0]  # the tool result is evidence
+
+
+def use_judges(monkeypatch: pytest.MonkeyPatch, *unsupported: str) -> RuleJudges:
+    """Fake faithfulness judges: one claim per sentence, supported unless it has `unsupported`."""
+    rules = RuleJudges(unsupported=unsupported)
+    monkeypatch.setattr("sentinel.rag.judges.get_chat_model", lambda tier, **k: rules.model(tier))
+    return rules
+
+
+# --- goal accuracy ------------------------------------------------------------------------------
+
+
+def evidence_run() -> list[AnyMessage]:
+    """An earlier question, then the latest one: one tool round, then the answer."""
+    first = tool_call("get_stock_quote", "old", ticker="AMD")
+    latest = tool_call("get_financials", "new", ticker="NVDA")
+    return [
+        HumanMessage("earlier question"),
+        AIMessage("", tool_calls=[first]),
+        ToolMessage("AMD quote", tool_call_id="old", name="get_stock_quote"),
+        AIMessage("earlier answer"),
+        HumanMessage("question"),
+        AIMessage("", tool_calls=[latest]),
+        ToolMessage('{"revenue": 100}', tool_call_id="new", name="get_financials"),
+        AIMessage("Revenue was 100. It grew fast."),
+    ]
+
+
+def test_tool_results_are_the_latest_questions_evidence_named_by_their_call() -> None:
+    assert tool_results(evidence_run()) == [
+        ('get_financials {"ticker": "NVDA"}', '{"revenue": 100}')
+    ]
+    assert final_answer(evidence_run()) == "Revenue was 100. It grew fast."
+    assert final_answer([]) == ""
+
+
+async def test_grounding_checks_each_claim_against_the_tool_results(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    use_judges(monkeypatch, "grew fast")
+    grounded, ungrounded = await grounding(
+        "Revenue was 100. It grew fast.", evidence_run(), get_settings()
+    )
+    assert grounded == 0.5
+    assert ungrounded == ["It grew fast."]
+
+
+async def test_grounding_judges_nothing_without_tools_or_claims(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rules = use_judges(monkeypatch)
+    no_tools = [HumanMessage("What is a P/E ratio?"), AIMessage("Price over earnings.")]
+    assert await grounding("Price over earnings.", no_tools, get_settings()) == (None, [])
+    assert rules.calls == []  # general knowledge by design: no judge call at all
+    # An answer that only says what's missing makes no claims (the fake skips "don't say").
+    refusal = "The filings don't say."
+    assert await grounding(refusal, evidence_run(), get_settings()) == (None, [])
+
+
+def test_the_goal_needs_right_steps_key_facts_and_grounded_claims() -> None:
+    case = Case("q", ["get_financials"], facts=["100", "$5 | five dollars"])
+    messages = evidence_run()
+    messages[-1] = AIMessage("Revenue was 100, up five dollars.")
+    good = score_run(case, messages)
+    assert good.facts_found() == [True, True]
+    assert good.goal_met()  # not judged yet: grounded None counts as fine
+
+    good.grounded = 0.5
+    assert not good.goal_met()  # a claim no tool result supports
+    messages[-1] = AIMessage("Revenue was 100.")
+    assert score_run(case, messages).facts_found() == [True, False]
+    assert not score_run(case, messages).goal_met()  # a key fact is missing
+    wrong_tool = score_run(Case("q", ["get_stock_quote"]), evidence_run())
+    assert not wrong_tool.goal_met()  # right answer, wrong steps
+    assert goal_rate([good, wrong_tool]) == (0, 2)
 
 
 def test_agent_eval_command_prints_rows_and_a_summary(
@@ -195,14 +280,18 @@ def test_agent_eval_command_prints_rows_and_a_summary(
         ]
     )
     monkeypatch.setattr(ask, "get_chat_model", lambda *a, **k: model)
+    use_judges(monkeypatch, "190.50")  # the quote claim: say the tool results don't support it
 
     assert main(["agent", "eval", "tiny"]) == 0
     out = capsys.readouterr().out
     assert "golden set: tiny (2 questions)" in out
-    assert "ok    miss      1     1!" in out  # an unexpected error: the bad ticker
+    # Wrong arguments, an unexpected error (the bad ticker) and an ungrounded claim: not met.
+    assert "NO   ok    miss -       0.00      1     1!" in out
     assert "called: get_stock_quote, get_stock_quote" in out
     assert "args not used: ticker=AAPL (tickers: NVDA, Apple Inc)" in out
-    assert "ok    -         0      0" in out
+    assert "not in any tool result: NVDA is at $190.50." in out
+    assert "yes  ok    -    -          -      0      0" in out  # no tools: not judged
+    assert "goal met:        1/2" in out
     assert "called: (none)" in out
     assert "tool selection:  100% called every expected tool" in out
     assert "right arguments: 0/1 questions" in out
