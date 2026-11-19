@@ -38,8 +38,9 @@ async def quote(ticker: str, settings: Settings) -> dict[str, Any]:
         if not q.get("t"):  # an unknown ticker comes back as all zeros, not as an error
             raise DataSourceError(f"Finnhub has no quote for {ticker}")
         fields = {ours: q.get(theirs) for theirs, ours in QUOTE_FIELDS.items()}
-        as_of = datetime.fromtimestamp(q["t"], UTC).isoformat(timespec="minutes")
-        return {"ticker": ticker, **fields, "as_of": as_of, "source": "Finnhub"}
+        # Named and worded the way the answer should say it, so the answer can quote it as is.
+        last_trade = datetime.fromtimestamp(q["t"], UTC).strftime("%Y-%m-%d %H:%M UTC")
+        return {"ticker": ticker, **fields, "last_trade_at": last_trade, "source": "Finnhub"}
 
     result: dict[str, Any] = await cache.get_or_fetch(f"quote:{ticker}", QUOTE_TTL_S, fetch)
     return result

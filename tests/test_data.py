@@ -349,7 +349,7 @@ async def test_quote_uses_a_header_not_the_url(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(http, "transport", mock_transport({"/api/v1/quote": q}, sent))
     result = await finnhub.quote("NVDA", get_settings())
     assert result["price"] == 190.5
-    assert result["as_of"] == "2025-10-24T20:00+00:00"
+    assert result["last_trade_at"] == "2025-10-24 20:00 UTC"
     assert sent[0].headers["X-Finnhub-Token"] == "test-finnhub-key"
     assert "token" not in str(sent[0].url)
 
