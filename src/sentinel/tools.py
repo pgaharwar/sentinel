@@ -47,7 +47,7 @@ async def _run(name: str, fetch: Callable[[], Awaitable[Any]]) -> str:
 
 @tool(parse_docstring=True)
 async def get_stock_quote(ticker: str) -> str:
-    """Latest stock price and today's change (Finnhub; may be delayed a few minutes).
+    """Latest stock price and today's change (Finnhub), with `as_of`: the last trade's time.
 
     Args:
         ticker: Stock ticker, for example "NVDA".
