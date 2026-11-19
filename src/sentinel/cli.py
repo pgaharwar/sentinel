@@ -29,6 +29,7 @@ import argparse
 import asyncio
 import math
 import sys
+import textwrap
 import time
 from pathlib import Path
 from typing import Any, get_args
@@ -891,6 +892,13 @@ async def _agent_eval(golden: str) -> int:
         print(f"{'':58}{'   '.join(notes)}")
         for claim in result.ungrounded:
             print(f"{'':58}not in any tool result: {claim}")
+        # A failed goal shows what's needed to tell why: the tool errors, with the call that
+        # caused them, and the answer itself (did the agent drop a hedge, or the extractor?).
+        if not result.goal_met():
+            for error in result.error_messages:
+                print(f"{'':58}tool error: {error[:200]}")
+            answer = " ".join(result.answer.split())
+            print(textwrap.indent(textwrap.fill(f"answer: {answer}", width=100), " " * 58))
     seconds = time.perf_counter() - started
 
     if not results:

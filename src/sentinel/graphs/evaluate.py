@@ -92,6 +92,7 @@ class CaseResult:
     errors: int  # tool results that start with "Error:"
     args: dict[str, list[str]] = field(default_factory=dict)  # values each argument was given
     answer: str = ""  # the agent's final reply
+    error_messages: list[str] = field(default_factory=list)  # 'call: Error: ...' per failed tool
     tokens: int = 0  # all model calls in the run
     seconds: float = 0.0
     grounded: float | None = None  # share of claims a tool result supports; None: not judged
@@ -203,6 +204,11 @@ def score_run(case: Case, messages: list[AnyMessage]) -> CaseResult:
         errors=tool_errors(messages),
         args=call_args(messages),
         answer=final_answer(messages),
+        error_messages=[
+            f"{source}: {text}"
+            for source, text in tool_results(messages)
+            if text.startswith("Error:")
+        ],
     )
 
 
