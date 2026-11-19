@@ -667,7 +667,10 @@ Two small modules:
   - `format_passages()` numbers the passages and labels each with its source, as the model
     sees them: `[2] NVDA 10-K filed 2026-02-25, Item 7 (Management's Discussion...)`.
   - One fast-tier call with `SYSTEM_PROMPT` (the three rules above, plus "keep figures exactly
-    as stated, with their period") and the passages followed by the question.
+    as stated, with their period" and "keep the passage's hedges and scope") and the passages
+    followed by the question. The hedging rule came from the evals: three runs in a row turned
+    "repeated changes are likely to impose compliance burdens" into "rules create (or
+    increase) compliance costs", which the faithfulness judge rightly marks unsupported.
   - `cited_numbers()` reads the citations back out of the answer (`[2]`, `[1][3]` and `[1, 3]`
     all count), so you can see which passages were used, and catch a citation to a passage
     that doesn't exist.

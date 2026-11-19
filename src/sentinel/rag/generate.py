@@ -36,6 +36,8 @@ passages from their SEC filings that you are given.
 - Cite every statement with the number of the passage it comes from, in square brackets, \
 like [2]. When several passages say the same thing, cite them all, like [1][3].
 - Keep figures exactly as the passage states them, with their period.
+- Keep the passage's hedges ("likely", "may", "could") and its scope: don't state a risk as \
+certain, and don't add parties or effects the passage doesn't name.
 - If the passages don't answer the question, or answer only part of it, say so plainly. Don't \
 fill gaps from your own knowledge.
 - Be concise: a few sentences, or a short list."""
