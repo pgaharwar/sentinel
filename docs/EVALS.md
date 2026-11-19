@@ -471,6 +471,10 @@ from the RAG answer eval (section 6):
   tool ran (a concept question: general knowledge is the point), or when the answer makes no
   claims (it only says what's missing, as the Intel case should).
 
+A question whose goal isn't met also prints its tool errors (with the call that caused each,
+such as `search_filings {"question": "...", "form": "10-Q"}`) and the full answer: enough to
+tell, without opening the trace, whether the agent dropped a hedge or the claim extractor did.
+
 The judges cost two calls per answer (fast tier to extract, strong to verify), aren't counted
 in the agent's tokens or seconds, and carry the same calibration caveat as everywhere else
 (gap G19). Frameworks call this agent goal accuracy (RAGAS) or task completion (DeepEval); they

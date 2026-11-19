@@ -290,6 +290,10 @@ def test_agent_eval_command_prints_rows_and_a_summary(
     assert "called: get_stock_quote, get_stock_quote" in out
     assert "args not used: ticker=AAPL (tickers: NVDA, Apple Inc)" in out
     assert "not in any tool result: NVDA is at $190.50." in out
+    # A failed goal shows the tool error with its call, and the answer.
+    assert 'tool error: get_stock_quote {"ticker": "Apple Inc"}: Error:' in out
+    assert "answer: NVDA is at $190.50." in out
+    assert "answer: Price divided" not in out  # goal met: no answer printed
     assert "yes  ok    -    -          -      0      0" in out  # no tools: not judged
     assert "goal met:        1/2" in out
     assert "called: (none)" in out
