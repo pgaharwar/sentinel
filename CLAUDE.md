@@ -123,7 +123,8 @@ src/sentinel/
                      evaluate_answers, crosscheck (DeepEval, dev-only), labels (hand labels,
                      calibration); golden/ question sets, golden/labels/ hand labels)
   graphs/            LangGraph graphs (state.py holds state + RunContext; ask.py is the agent;
-                     evaluate.py scores the agent's trajectories; golden/ question sets)
+                     evaluate.py scores the agent's trajectories; online_eval.py scores live
+                     answers on their traces; golden/ question sets)
   api/               FastAPI app, routes, schemas
   cli.py             `sentinel config`, `sentinel smoke`, `sentinel rag ...`
 tests/               pytest suite (fake and scripted models, mocked HTTP; fakes.py, fixtures/)

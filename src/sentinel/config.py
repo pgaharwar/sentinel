@@ -104,6 +104,9 @@ class Settings(BaseSettings):
     langfuse_ui_url: str | None = None
     # Lets API callers pick the tier / reasoning effort per request (handy while tuning).
     allow_request_overrides: bool = True
+    # Share of /v1/ask answers the grounding judges score after the response (0 = off; it costs
+    # two judge calls per judged answer). The free checks run on every traced request.
+    online_eval_rate: float = Field(default=0.0, ge=0.0, le=1.0)
 
     @field_validator("fast_reasoning_effort", "strong_reasoning_effort", mode="before")
     @classmethod

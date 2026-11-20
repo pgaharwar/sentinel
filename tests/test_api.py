@@ -210,7 +210,7 @@ async def test_client_disconnect_cancels_the_model_call(monkeypatch: pytest.Monk
     )
 
     async def consume() -> None:
-        async for _ in routes.ask_stream(run, request):  # type: ignore[arg-type]
+        async for _ in routes.ask_stream(run, request, get_settings()):  # type: ignore[arg-type]
             pass
 
     with anyio.move_on_after(0.3):  # sticky cancellation, as Starlette does on disconnect

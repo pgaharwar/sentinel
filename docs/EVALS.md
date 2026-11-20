@@ -63,7 +63,7 @@ cells of this table.
 | **Offline eval: component** | How good is one stage, on known questions? | `make rag-eval`: retrieval only, 14 questions |
 | **Offline eval: end-to-end** | How good are the final answers, on known questions? | `make rag-eval-answers` (answer quality); `make agent-eval` (the agent's steps and goal: tools, arguments, rounds, errors, key facts, groundedness; 17 questions) |
 | **Regression eval** | Did a change make anything worse? (an offline eval compared with the last run) | `make rag-eval` and `make agent-eval` before and after a change |
-| **Online eval** | How good is each live answer, without knowing the right answer? | planned (per-request scores in Langfuse) |
+| **Online eval** | How good is each live answer, without knowing the right answer? | built: `tool_errors` and sampled `grounded` scores on each trace (section 10) |
 | **Human review** | Do people agree with the scores? | planned (Langfuse annotation queues) |
 | **User feedback** | Did the user find it useful? | planned (thumbs up/down as a score) |
 
@@ -102,7 +102,7 @@ cases; the offline eval stops them from coming back.
 | `make rag-crosscheck`: DeepEval as a second judge on the same saved answers, with agreement | offline, end-to-end | framework (DeepEval) | built (RAGAS on hold: section 12) |
 | `make rag-label` and `make rag-calibrate`: hand labels per claim; the faithfulness verifier measured against them (agreement, kappa, missed, too strict) | offline, judge calibration | humans | built (labels being collected: gap G19) |
 | `make agent-eval`: the agent's tools, rounds, errors and cost on its golden set | offline, end-to-end (trajectory) | code | built |
-| Per-request scores (citations, faithfulness on a sample, cost, latency) | online, reference-free | code + LLM judge | planned |
+| Per-request scores: `tool_errors` on every request, `grounded` on a sample (`SENTINEL_ONLINE_EVAL_RATE`), on the Langfuse trace; cost and latency are on the trace already | online, reference-free | code + LLM judge | built (section 10) |
 | Self-correction in the request (rewrite and re-search on weak retrieval; regenerate on unsupported claims) | in the request, reference-free | code + LLM judge | planned |
 | Human review and user feedback | online | humans | planned |
 
@@ -719,6 +719,26 @@ How it's usually wired, when the goal is to **measure**:
 - **Low scores go to review** (annotation queues), and confirmed failures become golden-set
   cases (the loop in section 2).
 
+**In Sentinel** (`graphs/online_eval.py`): after `/v1/ask` (or the stream's last event) is
+sent, a background task scores the run and attaches the scores to its Langfuse trace:
+
+| Score | Judge | Runs on | Reads as |
+| --- | --- | --- | --- |
+| `tool_errors` | code | every traced request | data that didn't come back (bad ticker, unindexed filings, a provider down) |
+| `grounded` | the faithfulness judges, with the run's tool results as the evidence (as in the agent eval's goal accuracy, section 7) | a sample: `SENTINEL_ONLINE_EVAL_RATE` (0 to 1; default 0) | share of the answer's claims a tool result supports; the unsupported claims are in the score's comment |
+
+Tokens and latency are on the trace already. Choices worth knowing:
+
+- **The same judge offline and online.** Reusing the calibrated verifier means one judge to
+  calibrate (gap G19), and online scores mean the same thing as the agent eval's.
+- **Default off.** Each judged answer costs two judge calls (one on the strong tier). Locally,
+  set the rate to 1 and judge everything; at volume, 1 to 5% gives a precise rate (above).
+- **Never in the way.** A failure in the eval is logged and dropped; without tracing nothing
+  runs, since there's nowhere to record the scores. Background tasks live in memory, so a
+  restart drops the ones still running (gap G20; a queue and worker come in Phase 7).
+- Not yet: citation checks (the agent's answers cite sources by link, not `[n]`), completeness
+  (needs the question's parts, so a splitter call), and the best reranker grade as a score.
+
 ### Measure, block or correct: three uses of the same judgment
 
 The same check (is retrieval good enough? is the answer supported?) can be used three ways:
@@ -903,9 +923,9 @@ Built by hand first (to learn what the numbers mean), one small PR at a time:
    through the agent and scores tool selection, extra tools, arguments (right company and
    period), rounds, errors, cost and goal accuracy (key facts, claims grounded in the tool
    results) (section 7).
-4. **Per-request evals** (online): free checks on every request (citations, tool errors,
-   cost, latency, best reranker grade) and a sampled faithfulness judge, sent to Langfuse as
-   scores on the trace, after the response.
+4. ~~**Per-request evals**~~ (built): `tool_errors` on every traced request and a sampled
+   `grounded` judge, as Langfuse scores on the trace, after the response (section 10). Next
+   here: dashboards and alerts on the averages, and user feedback as a score.
 5. **Self-correction in the request:** on a low best reranker grade, rewrite the question and
    search once more; on invalid citations or unsupported claims, regenerate once with the
    problems named; otherwise answer with a caveat. Kept only if the golden set shows a gain

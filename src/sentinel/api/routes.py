@@ -21,6 +21,7 @@ from sentinel import __version__
 from sentinel.api.schemas import AskRequest, AskResponse, Health, Readiness, Usage
 from sentinel.config import Settings, Tier, get_settings
 from sentinel.db import check_database
+from sentinel.graphs import online_eval
 from sentinel.graphs.ask import tools_used
 from sentinel.graphs.state import RunContext
 from sentinel.models import (
@@ -144,7 +145,7 @@ async def ready(response: Response, settings: SettingsDep) -> Readiness:
 
 
 @router.post("/v1/ask", response_model=AskResponse, tags=["ask"])
-async def ask(run: RunDep, request: Request) -> AskResponse:
+async def ask(run: RunDep, request: Request, settings: SettingsDep) -> AskResponse:
     """Ask a question and get the whole answer at once."""
     try:
         result = await request.app.state.ask_graph.ainvoke(
@@ -155,6 +156,7 @@ async def ask(run: RunDep, request: Request) -> AskResponse:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, "the model call failed") from exc
 
     reply = result["messages"][-1]
+    online_eval.schedule(result["messages"], run.trace_id(), settings)  # after the response
     return AskResponse(
         answer=reply.text,
         model=run.spec.model,
@@ -202,7 +204,9 @@ async def _detached(stream: AsyncIterator[Any]) -> AsyncIterator[Any]:
 
 
 @router.post("/v1/ask/stream", response_class=EventSourceResponse, tags=["ask"])
-async def ask_stream(run: RunDep, request: Request) -> AsyncIterator[ServerSentEvent]:
+async def ask_stream(
+    run: RunDep, request: Request, settings: SettingsDep
+) -> AsyncIterator[ServerSentEvent]:
     """Stream the answer as Server-Sent Events: ``token`` events (answer text), a ``tool`` event
     each time a tool finishes, then ``done`` or ``error``.
 
@@ -212,12 +216,19 @@ async def ask_stream(run: RunDep, request: Request) -> AsyncIterator[ServerSentE
     The graph runs in its own task (``_detached``) so a client disconnect stops the model call;
     see that function for why.
     """
+    # "messages" streams the tokens; "values" gives the full state after each step, so the last
+    # one holds every message of the run, which the online eval needs.
     stream = request.app.state.ask_graph.astream(
-        run.graph_input, config=run.config, context=run.ctx, stream_mode="messages"
+        run.graph_input, config=run.config, context=run.ctx, stream_mode=["messages", "values"]
     )
     used: list[str] = []
+    final: dict[str, Any] = {}
     try:
-        async for chunk, meta in _detached(stream):
+        async for mode, payload in _detached(stream):
+            if mode == "values":
+                final = payload
+                continue
+            chunk, meta = payload
             node = meta.get("langgraph_node")
             if node == "agent" and (text := chunk.text):
                 yield ServerSentEvent(event="token", data={"text": text})
@@ -229,6 +240,7 @@ async def ask_stream(run: RunDep, request: Request) -> AsyncIterator[ServerSentE
         log.exception("ask_stream failed")
         yield ServerSentEvent(event="error", data={"message": "the model call failed"})
         return
+    online_eval.schedule(final.get("messages", []), run.trace_id(), settings)
     yield ServerSentEvent(
         event="done",
         data={
