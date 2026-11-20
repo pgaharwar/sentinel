@@ -9,7 +9,11 @@ from sentinel.config import ReasoningEffort, Tier
 
 class AskRequest(BaseModel):
     question: str = Field(min_length=3, max_length=4000)
-    session_id: str | None = Field(default=None, max_length=128, description="Groups traces")
+    session_id: str | None = Field(
+        default=None,
+        max_length=128,
+        description="Continue this conversation; omit to start one (the response returns its id)",
+    )
     tier: Tier | None = Field(default=None, description="Override the model tier (if allowed)")
     reasoning_effort: ReasoningEffort | None = Field(
         default=None, description="Override the tier's reasoning effort (if allowed)"
@@ -30,6 +34,7 @@ class AskResponse(BaseModel):
     usage: Usage
     tools_used: list[str] = Field(default_factory=list, description="Tools called, in order")
     latency_ms: float
+    session_id: str = Field(description="Pass it back to continue this conversation")
     trace_id: str | None = None
 
 

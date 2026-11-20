@@ -242,13 +242,26 @@ make rag-calibrate
 | --- | --- | --- |
 | GET | `/health` | Liveness |
 | GET | `/health/ready` | Database reachable, model keys present, tracing on/off |
-| POST | `/v1/ask` | Answer a question: `{question, session_id?, tier?, reasoning_effort?}` |
+| POST | `/v1/ask` | Answer a question: `{question, session_id?, tier?, reasoning_effort?}`; the response includes `session_id` |
 | POST | `/v1/ask/stream` | Same, streamed as Server-Sent Events (see below) |
 
 `usage` counts the tokens of **every** model call in the run: each agent step and the calls
 tools make (the reranker inside `search_filings`), so it should match the trace in Langfuse.
 
 Callers can pass `x-user-id` (until authentication lands in Phase 6) and `x-request-id`.
+
+**Conversations.** Every response returns a `session_id`; send it back with the next question
+to continue the conversation (the agent sees the earlier questions, answers and tool results).
+Omit it to start a new one. Conversations are saved in Postgres (a LangGraph checkpointer,
+`memory.py`), so they survive restarts; a session belongs to the `x-user-id` that started it.
+If the database is down at startup, the app runs without memory and logs a warning.
+
+```bash
+curl -s localhost:8000/v1/ask -H 'content-type: application/json' \
+  -d '{"question": "What was NVIDIA'"'"'s revenue last fiscal year?"}' | jq .session_id
+curl -s localhost:8000/v1/ask -H 'content-type: application/json' \
+  -d '{"question": "And AMD'"'"'s?", "session_id": "<the id from above>"}' | jq .answer
+```
 
 **Online evals.** After each answer is sent, a background task scores it on the request's
 Langfuse trace: `tool_errors` on every traced request, and `grounded` (the share of the

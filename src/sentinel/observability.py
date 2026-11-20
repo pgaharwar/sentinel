@@ -86,6 +86,7 @@ def run_config(
     run_name: str,
     user_id: str,
     session_id: str | None = None,
+    thread_id: str | None = None,
     request_id: str | None = None,
     tags: list[str] | None = None,
     handler: Any | None = None,
@@ -95,7 +96,8 @@ def run_config(
 
     `handler` sends the trace to Langfuse; `usage` counts the tokens of every model call in the
     run. Callbacks reach model calls made *inside* tools too (the reranker in search_filings),
-    because LangChain passes the run's config down to everything the run calls."""
+    because LangChain passes the run's config down to everything the run calls. `thread_id`
+    names the conversation for the checkpointer (memory.py)."""
     all_tags = ["sentinel", settings.env, *(tags or [])]
     metadata: dict[str, Any] = {
         "langfuse_user_id": user_id,
@@ -113,6 +115,8 @@ def run_config(
         "tags": all_tags,
         "metadata": metadata,
     }
+    if thread_id:
+        config["configurable"] = {"thread_id": thread_id}
     callbacks = [c for c in (handler, usage) if c is not None]
     if callbacks:
         config["callbacks"] = callbacks

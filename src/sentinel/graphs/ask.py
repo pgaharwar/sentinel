@@ -16,6 +16,7 @@ from datetime import date
 from typing import Any
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolMessage
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
@@ -109,12 +110,14 @@ async def agent(state: AskState, runtime: Runtime[RunContext]) -> dict[str, Any]
     return {"messages": [reply]}
 
 
-def build_ask_graph() -> CompiledStateGraph[AskState, RunContext, AskState, AskState]:
+def build_ask_graph(
+    checkpointer: BaseCheckpointSaver[Any] | None = None,
+) -> CompiledStateGraph[AskState, RunContext, AskState, AskState]:
+    """The agent graph. With a checkpointer, each thread id keeps its conversation (memory.py)."""
     builder = StateGraph(AskState, context_schema=RunContext)
     builder.add_node("agent", agent)
     builder.add_node("tools", ToolNode(TOOLS))
     builder.add_edge(START, "agent")
     builder.add_conditional_edges("agent", tools_condition)  # -> "tools" or END
     builder.add_edge("tools", "agent")
-    # GAP G17: no checkpointer, so conversations aren't persisted (docs/GAPS.md).
-    return builder.compile(name="ask")
+    return builder.compile(name="ask", checkpointer=checkpointer)

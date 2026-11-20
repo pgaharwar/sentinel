@@ -204,6 +204,7 @@ async def test_client_disconnect_cancels_the_model_call(monkeypatch: pytest.Monk
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(ask_graph=graph)))
     run = routes.Run(
         ctx=RunContext(),
+        session_id="s1",
         spec=spec_for(Tier.FAST),
         config={},
         graph_input={"messages": [HumanMessage("q")]},
