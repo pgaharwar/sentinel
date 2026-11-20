@@ -48,3 +48,14 @@ def test_a_question_can_be_several_words(step: str, monkeypatch: pytest.MonkeyPa
     argv = ["rag", step, "How", "much", "H20", "revenue?", "--ticker", "NVDA"]
     assert main(argv) == 0
     assert seen == [("How much H20 revenue?", "NVDA", None, 5)]
+
+
+def test_config_shows_the_online_eval_rate(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("SENTINEL_ONLINE_EVAL_RATE", "0.25")
+    get_settings.cache_clear()
+    assert main(["config"]) == 0
+    assert (
+        "online evals:   25% of answers judged (inactive: tracing off)" in capsys.readouterr().out
+    )

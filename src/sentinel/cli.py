@@ -77,6 +77,9 @@ def _print_config() -> int:
         )
     print(f"recursion cap:  {s.recursion_limit}")
     print(f"tracing:        {'on' if tracing_configured(s) else 'off'}")
+    # Online evals need tracing: the scores are recorded on the trace.
+    rate = f"{s.online_eval_rate:.0%} of answers judged" if s.online_eval_rate else "off"
+    print(f"online evals:   {rate}{'' if tracing_configured(s) else ' (inactive: tracing off)'}")
     missing = missing_provider_keys(s)
     print(f"missing keys:   {', '.join(missing) if missing else 'none'}")
     return 0
