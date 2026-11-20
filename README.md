@@ -65,6 +65,7 @@ All settings are environment variables (see [`.env.example`](.env.example)).
 | `SENTINEL_ALLOW_REQUEST_OVERRIDES` | `true` | Let API callers choose `tier` / `reasoning_effort` per request (must be `false` in prod) |
 | `SENTINEL_DATABASE_URL` | local Postgres | App database (pgvector) |
 | `SENTINEL_TRACING_ENABLED` | `true` | Send traces to Langfuse when its keys are set |
+| `SENTINEL_ONLINE_EVAL_RATE` | `0` | Share of answers (0 to 1) the grounding judges score after the response, as a `grounded` score on the trace; two judge calls each. `1` judges every answer (fine at low traffic) |
 | `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | | Provider keys, read by the SDKs |
 | `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` / `LANGFUSE_BASE_URL` | generated | Tracing |
 
@@ -248,6 +249,13 @@ make rag-calibrate
 tools make (the reranker inside `search_filings`), so it should match the trace in Langfuse.
 
 Callers can pass `x-user-id` (until authentication lands in Phase 6) and `x-request-id`.
+
+**Online evals.** After each answer is sent, a background task scores it on the request's
+Langfuse trace: `tool_errors` on every traced request, and `grounded` (the share of the
+answer's claims a tool result supports, with the unsupported ones in the score's comment) on
+the share set by `SENTINEL_ONLINE_EVAL_RATE`. In Langfuse, filter traces by score (for example
+`grounded < 1`) to open the requests worth a look. Needs tracing on; never slows down or breaks
+the request.
 
 **Streaming details.** `/v1/ask/stream` sends `event: token` (`{"text": ...}`) for the answer,
 `event: tool` (`{"name": ..., "ok": true}`) each time a tool finishes, then `event: done` (model,
