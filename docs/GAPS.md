@@ -60,4 +60,4 @@ Not gaps, for contrast:
 
 | Id | Gap | Closed in |
 | --- | --- | --- |
-| G17 | A checkpointer: conversations weren't persisted | Postgres checkpointer, thread = user + session (`memory.py`) |
+| G17 | A checkpointer: conversations weren't persisted | #58 (Postgres checkpointer, `memory.py`) |
