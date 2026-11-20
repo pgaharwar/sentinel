@@ -30,7 +30,8 @@ Every change should make the concepts easier to follow, not harder.
 - **Docs move with code.** Every change that alters behaviour, configuration, commands or
   architecture updates `README.md` and/or `DESIGN.md` in the *same* pull request. New decisions
   get a row in the decision log in `DESIGN.md`. Every RAG change also updates `docs/RAG.md`
-  (concept, what we do, how to run it, alternatives); every eval change updates `docs/EVALS.md`.
+  (concept, what we do, how to run it, alternatives); every eval change updates `docs/EVALS.md`;
+  every memory or context change updates `docs/MEMORY.md`.
 - **Known gaps stay visible.** A shortcut taken on purpose (not production-hardened yet) gets a
   row in `docs/GAPS.md` and a `GAP Gn` comment at the spot in the code; closing one removes
   the marker and moves the row to "Closed". `tests/test_gaps.py` keeps the two in sync.
