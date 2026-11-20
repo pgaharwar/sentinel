@@ -24,6 +24,7 @@ from sentinel.db import check_database
 from sentinel.graphs import online_eval
 from sentinel.graphs.ask import tools_used
 from sentinel.graphs.state import RunContext
+from sentinel.memory import new_session_id, thread_id
 from sentinel.models import (
     ModelConfigError,
     ModelSpec,
@@ -49,6 +50,7 @@ class Run:
     """Everything one /v1/ask call needs, prepared before the response starts."""
 
     ctx: RunContext
+    session_id: str
     spec: ModelSpec
     config: RunnableConfig
     graph_input: dict[str, Any]
@@ -85,13 +87,15 @@ def prepare_run(body: AskRequest, request: Request, settings: SettingsDep) -> Ru
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
 
     streaming = request.url.path.endswith("/stream")
+    session_id = body.session_id or new_session_id()
     handler = new_trace_handler(settings)
     usage = UsageMetadataCallbackHandler()
     config = run_config(
         settings,
         run_name="ask_stream" if streaming else "ask",
         user_id=ctx.user_id,
-        session_id=body.session_id,
+        session_id=session_id,
+        thread_id=thread_id(ctx.user_id, session_id),
         request_id=getattr(request.state, "request_id", None),
         tags=[ctx.tier.value, *(["stream"] if streaming else [])],
         handler=handler,
@@ -99,6 +103,7 @@ def prepare_run(body: AskRequest, request: Request, settings: SettingsDep) -> Ru
     )
     return Run(
         ctx=ctx,
+        session_id=session_id,
         spec=spec,
         config=config,
         graph_input={"messages": [HumanMessage(body.question)]},
@@ -165,6 +170,7 @@ async def ask(run: RunDep, request: Request, settings: SettingsDep) -> AskRespon
         usage=run.tokens(),
         tools_used=tools_used(result["messages"]),
         latency_ms=run.latency_ms(),
+        session_id=run.session_id,
         trace_id=run.trace_id(),
     )
 
@@ -250,6 +256,7 @@ async def ask_stream(
             "tools_used": used,
             "usage": run.tokens().model_dump(),
             "latency_ms": run.latency_ms(),
+            "session_id": run.session_id,
             "trace_id": run.trace_id(),
         },
     )

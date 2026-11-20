@@ -447,7 +447,8 @@ into that loop to change it without writing the graph yourself. A few of the bui
 | `TodoListMiddleware`, `ContextEditingMiddleware`, ... | planning, trimming old tool results |
 
 `create_agent` also takes `response_format=` (structured final answer), `context_schema=`,
-`checkpointer=` and interrupts.
+`checkpointer=` and interrupts. (Sentinel passes its Postgres checkpointer to
+`builder.compile(checkpointer=...)` the same way: `memory.py`.)
 
 **In Sentinel:** the agent is a hand-written graph (`build_ask_graph()`), on purpose: the loop,
 the tool-round cap and the `tool_choice="none"` last round are visible in about 40 lines, which

@@ -16,6 +16,7 @@ from sentinel import __version__
 from sentinel.api.routes import router
 from sentinel.config import get_settings
 from sentinel.graphs.ask import build_ask_graph
+from sentinel.memory import open_checkpointer
 from sentinel.models import check_model_config
 from sentinel.observability import configure_logging, flush_traces, log, tracing_configured
 
@@ -27,16 +28,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     check_model_config(settings)  # a bad model id or effort fails here, not on a request
     if settings.env == "prod" and not tracing_configured(settings):
         raise RuntimeError("SENTINEL_ENV=prod needs tracing: set LANGFUSE_PUBLIC_KEY/SECRET_KEY")
-    app.state.ask_graph = build_ask_graph()
-    log.info(
-        "sentinel %s started: fast=%s(%s) strong=%s(%s)",
-        __version__,
-        settings.fast_model,
-        settings.fast_reasoning_effort,
-        settings.strong_model,
-        settings.strong_reasoning_effort,
-    )
-    yield
+    async with open_checkpointer(settings) as checkpointer:
+        app.state.ask_graph = build_ask_graph(checkpointer)
+        log.info(
+            "sentinel %s started: fast=%s(%s) strong=%s(%s) memory=%s",
+            __version__,
+            settings.fast_model,
+            settings.fast_reasoning_effort,
+            settings.strong_model,
+            settings.strong_reasoning_effort,
+            "on" if checkpointer else "off",
+        )
+        yield
     flush_traces(settings)
 
 

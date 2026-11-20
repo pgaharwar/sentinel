@@ -116,6 +116,7 @@ src/sentinel/
   models.py          chat model factory, effort validation, fake model
   observability.py   Langfuse tracing, run config, logging
   db.py              Postgres access
+  memory.py          conversation memory: Postgres checkpointer, thread = user + session
   data/              data sources: http.py (retries, cache), edgar.py, finnhub.py, companies.py
   tools.py           agent tools (return JSON or "Error: ..." text, never raise)
   rag/               RAG pipeline, one module per step (load, split, embed, store, search, rerank,

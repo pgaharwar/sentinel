@@ -36,8 +36,8 @@ operations**.
 | G14 | quality | `rag/evaluate.py` | Automatic evals: `make rag-eval` runs by hand; 14 questions on one filing | A change lowers quality and nobody notices | Answer-quality evals, then an eval gate (thresholds vs a baseline) in CI or a nightly job |
 | G15 | quality | `observability.py` `run_config` | Online evals, metrics and alerts | Quality, latency and cost drift is visible only by reading traces | Per-request scores in Langfuse; metrics and alerts for latency, errors and cost |
 | G16 | quality | `rag/rerank.py` `parse_grade` | Structured output: a grade the code can't parse becomes 0 with a warning | Silent quality loss if the model's reply format changes | `with_structured_output`, plus a counter or alert on parse failures |
-| G17 | quality | `graphs/ask.py` `build_ask_graph` | A checkpointer: conversations aren't persisted | No memory across requests; a crashed run can't be resumed | A LangGraph Postgres checkpointer (Phase 4) |
 | G18 | operations | `scripts/init_env.py` | A secret manager: keys live in `.env` | Plain-text keys on disk; manual rotation | A secret manager in deployment (cloud secrets, Vault, Docker secrets) |
+| G21 | data | `memory.py` `open_checkpointer` | Retention for saved conversations | Every session's checkpoints are kept forever: the tables grow, and personal data in old conversations is never deleted | A retention job (delete threads idle for N days) and a per-user delete (Phase 6, with authentication) |
 | G20 | resilience | `graphs/online_eval.py` `schedule` | A durable queue for online evals | Evals run as in-memory background tasks; a restart or crash drops the ones still running, and a traffic spike runs them all at once | A queue and worker (Phase 7), with a concurrency limit |
 | G19 | quality | `rag/judges.py` `verify_claims` | Judge calibration: the judges' verdicts haven't been compared with human labels | Faithfulness and refusal scores may be too lenient or too strict, and we wouldn't know | A second judge exists (`make rag-crosscheck`, DeepEval) and the tooling to calibrate against people (`make rag-label`, `make rag-calibrate`); 63 claims of the first run are labelled by Claude, not yet reviewed by a person; calibration: 95 to 97% agreement, kappa 0.55 to 0.65, missed 0, too strict 2 to 3 (EVALS.md, section 9); still to do: a person reviews the labels, more labelled unsupported claims (2 of 63 is too few for a stable kappa), judging each labelled claim several times to separate prompt effects from run-to-run noise, and the completeness and refusal judges calibrated the same way |
 
@@ -60,4 +60,4 @@ Not gaps, for contrast:
 
 | Id | Gap | Closed in |
 | --- | --- | --- |
-| | (none yet) | |
+| G17 | A checkpointer: conversations weren't persisted | #58 (Postgres checkpointer, `memory.py`) |
