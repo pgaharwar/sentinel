@@ -254,7 +254,9 @@ Callers can pass `x-user-id` (until authentication lands in Phase 6) and `x-requ
 to continue the conversation (the agent sees the earlier questions, answers and tool results).
 Omit it to start a new one. Conversations are saved in Postgres (a LangGraph checkpointer,
 `memory.py`), so they survive restarts; a session belongs to the `x-user-id` that started it.
-If the database is down at startup, the app runs without memory and logs a warning.
+If the database is down at startup, the app runs without memory and logs a warning. The
+concepts and choices (context windows, checkpointers, trimming, long-term stores, frameworks)
+are in [`docs/MEMORY.md`](docs/MEMORY.md).
 
 ```bash
 curl -s localhost:8000/v1/ask -H 'content-type: application/json' \
