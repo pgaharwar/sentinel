@@ -56,6 +56,7 @@ All settings are environment variables (see [`.env.example`](.env.example)).
 | `SENTINEL_MODEL_MAX_RETRIES` | `2` | Provider retries per call |
 | `SENTINEL_RECURSION_LIMIT` | `25` | Max graph steps per run |
 | `SENTINEL_MAX_TOOL_ROUNDS` | `6` | Rounds of tool calls per question; then the agent must answer with what it has |
+| `SENTINEL_HISTORY_TOKEN_BUDGET` | `8000` | Estimated tokens of earlier conversation turns the model sees; the current turn is always whole, and the saved history isn't trimmed |
 | `SENTINEL_SEC_USER_AGENT` | | Required by SEC EDGAR: your name and email |
 | `SENTINEL_DATA_TIMEOUT_S` | `15` | Timeout per data-source request (retried twice on network errors, 429 and 5xx) |
 | `FINNHUB_API_KEY` | | Finnhub key for quotes and profiles (free tier) |
@@ -254,7 +255,9 @@ Callers can pass `x-user-id` (until authentication lands in Phase 6) and `x-requ
 to continue the conversation (the agent sees the earlier questions, answers and tool results).
 Omit it to start a new one. Conversations are saved in Postgres (a LangGraph checkpointer,
 `memory.py`), so they survive restarts; a session belongs to the `x-user-id` that started it.
-If the database is down at startup, the app runs without memory and logs a warning. The
+If the database is down at startup, the app runs without memory and logs a warning. Long
+conversations are trimmed for the model, not in storage: it sees the current turn plus as many
+earlier whole turns as fit in `SENTINEL_HISTORY_TOKEN_BUDGET`. The
 concepts and choices (context windows, checkpointers, trimming, long-term stores, frameworks)
 are in [`docs/MEMORY.md`](docs/MEMORY.md).
 

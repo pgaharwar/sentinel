@@ -84,7 +84,7 @@ facts that change, and deleting what the user asks to forget.
 | --- | --- |
 | Conversation memory: Postgres checkpointer, thread = user + session, `session_id` in the API | built (PR #58) |
 | Runs without memory when the database is down at startup | built |
-| Trimming long histories to a token budget | next |
+| Trimming the model's view of the history to a token budget (`graphs/context.py`) | built (PR #61) |
 | Long-term store (user facts and preferences across sessions) | planned |
 | Summarizing old turns | planned, only if trimming loses too much |
 | Retention: deleting old conversations, per-user delete | gap G21 |
@@ -219,10 +219,23 @@ recent messages).
 every later turn. If Sentinel summarizes, it should keep figures verbatim and the summary
 should be checked like an answer.
 
-**What Sentinel will do next:** trim the *view* before each model call to a token budget
-(config), keeping whole turns and never splitting a tool call from its result; the saved
-history stays complete. Old tool results are the biggest items (a filings search is thousands
-of tokens), so they're the first candidates for offloading if trimming alone loses too much.
+**What Sentinel does** (`graphs/context.py`): before each model call, `trim_history()` builds
+the view from **whole turns** (a question and everything up to the next question):
+
+1. The **current turn** is always kept whole: the new question and this run's tool calls and
+   results.
+2. **Earlier turns** are added newest first while their estimated tokens fit in
+   `SENTINEL_HISTORY_TOKEN_BUDGET` (default 8,000: about two filings questions, or many short
+   ones). The first turn that doesn't fit stops the walk, so the view never has a gap.
+3. The **saved history isn't touched**: the checkpointer keeps every message.
+
+Whole turns make the two call-breaking pitfalls impossible by construction: a view always
+starts on a user message, and a tool call is never separated from its result. It's a few
+lines of our own instead of `trim_messages`, because the turn is the unit that matters here and
+the mechanism is the point. The cost: a turn is all or nothing, so one huge tool result can
+push out a whole turn whose question and answer were small. Old tool results are the biggest
+items (a filings search is thousands of tokens), so clearing them while keeping the
+conversation (context editing) is the next step if trimming loses too much.
 
 ---
 
@@ -500,9 +513,9 @@ results are exactly the bulky, old-turn content that pattern targets.
 
 1. ~~**Conversation memory**~~ (built, PR #58): Postgres checkpointer, thread = user +
    session, `session_id` returned by the API.
-2. **History trimming**: trim the model's view to a token budget before each call, keeping
-   whole turns and tool-call pairs; the saved history stays complete. Measured by tokens per
-   call over a long conversation.
+2. ~~**History trimming**~~ (built, PR #61): the model sees the current turn plus earlier
+   whole turns, newest first, within `SENTINEL_HISTORY_TOKEN_BUDGET`; the saved history stays
+   complete. To measure: tokens per call over a long conversation should level off.
 3. **Multi-turn eval cases**: follow-up questions in the agent eval ("And AMD's?").
 4. **Long-term store**: a small explicit per-user profile (watchlist, preferences) in
    Postgres, loaded into the system prompt.
