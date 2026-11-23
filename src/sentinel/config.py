@@ -74,6 +74,9 @@ class Settings(BaseSettings):
 
     # Agent loop: at most this many rounds of tool calls per question, then it must answer.
     max_tool_rounds: int = Field(default=6, ge=1, le=20)
+    # Tokens of earlier conversation turns the model sees (the current turn is always whole).
+    # About two filings questions, or many short ones; the saved history isn't trimmed.
+    history_token_budget: int = Field(default=8000, ge=0)
 
     # Companies followed closely: named in the agent's prompt, and (Phase 3) the ones whose
     # filings are indexed for search. Any other SEC-registered ticker still works with the tools.

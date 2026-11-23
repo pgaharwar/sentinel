@@ -7,7 +7,9 @@ them (several in parallel when the model asks for several) and the results go ba
 model. When the model answers without tool calls, the run ends.
 
 Cost and runaway protection: after `max_tool_rounds` rounds of tool calls, the model gets one
-last turn in which it may not call tools, so it must answer with what it has.
+last turn in which it may not call tools, so it must answer with what it has. With conversation
+memory, the model sees the current turn plus as many earlier turns as fit in a token budget
+(`context.py`).
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ from langgraph.prebuilt import ToolNode, tools_condition
 from langgraph.runtime import Runtime
 
 from sentinel.config import get_settings
+from sentinel.graphs.context import trim_history
 from sentinel.graphs.state import AskState, RunContext
 from sentinel.models import get_chat_model
 from sentinel.tools import TOOLS
@@ -106,7 +109,8 @@ async def agent(state: AskState, runtime: Runtime[RunContext]) -> dict[str, Any]
         # The base class types tool_choice as str; Anthropic's provider also takes a dict.
         model_with_tools = model.bind_tools(TOOLS, tool_choice=tool_choice)  # type: ignore[arg-type]
 
-    reply = await model_with_tools.ainvoke([SystemMessage(prompt), *state["messages"]])
+    history = trim_history(state["messages"], settings.history_token_budget)
+    reply = await model_with_tools.ainvoke([SystemMessage(prompt), *history])
     return {"messages": [reply]}
 
 
