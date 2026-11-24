@@ -51,3 +51,18 @@ class Readiness(BaseModel):
 class ProfileResponse(BaseModel):
     watchlist: list[str] = Field(description="Tickers you asked Sentinel to follow")
     preferences: list[str] = Field(description="Standing preferences you asked it to remember")
+
+
+class Finding(BaseModel):
+    ticker: str | None = Field(description="The company a subagent researched, if one")
+    question: str = Field(description="The subtask the supervisor gave it")
+    answer: str
+    tools: list[str] = Field(description="Tools the subagent called")
+
+
+class ResearchResponse(BaseModel):
+    report: str = Field(description="The supervisor's answer, written from the findings")
+    findings: list[Finding]
+    usage: Usage
+    latency_ms: float
+    trace_id: str | None = None

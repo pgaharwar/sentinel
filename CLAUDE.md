@@ -62,6 +62,7 @@ Every change should make the concepts easier to follow, not harder.
 | Label the last run's claims by hand (local; interactive) | `make rag-label` |
 | Measure the faithfulness judge against the labels (local) | `make rag-calibrate` |
 | Score the agent's tools, rounds and errors on its golden set | `make agent-eval` |
+| Research mode: supervisor and parallel subagents | `make research Q="..."` |
 | SQL prompt in the app database | `make psql` |
 
 ## Code style: simple and readable
@@ -126,6 +127,7 @@ src/sentinel/
                      evaluate_answers, crosscheck (DeepEval, dev-only), labels (hand labels,
                      calibration); golden/ question sets, golden/labels/ hand labels)
   graphs/            LangGraph graphs (state.py holds state + RunContext; ask.py is the agent;
+                     research.py is the supervisor with parallel subagents;
                      context.py trims the history the model sees; evaluate.py scores the
                      agent's trajectories; online_eval.py scores live
                      answers on their traces; golden/ question sets)
