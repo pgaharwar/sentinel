@@ -19,6 +19,7 @@ from datetime import date
 from typing import Any
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.tools import BaseTool
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
@@ -97,45 +98,53 @@ def no_tool_choice(model_id: str) -> str | dict[str, str]:
     return {"type": "none"} if model_id.startswith("anthropic:") else "none"
 
 
-async def agent(state: AskState, runtime: Runtime[RunContext]) -> dict[str, Any]:
-    ctx = runtime.context or RunContext()
-    settings = get_settings()
-    model = get_chat_model(ctx.tier, reasoning_effort=ctx.reasoning_effort)
-    # Versioned in Langfuse when tracing is on, else the code's copy (prompts.py). The SDK's
-    # fetch is synchronous (cached for minutes), so it runs off the event loop.
-    managed = await asyncio.to_thread(get_prompt, "agent-system", SYSTEM_PROMPT, settings)
-    prompt = managed.text.format(
-        today=date.today().isoformat(), coverage=", ".join(settings.coverage)
-    )
-    prompt += format_for_prompt(await load_profile(runtime.store, ctx.user_id))
+def make_agent(tools: list[BaseTool]) -> Any:
+    """The agent node, with these tools available to the model."""
 
-    # Tools stay bound on the last round too: providers reject a history that contains tool
-    # calls when no tools are defined. tool_choice "none" stops new calls instead.
-    # GAP G4: tool rounds are the only cost bound; there is no per-request token budget.
-    if tool_rounds(state["messages"]) < settings.max_tool_rounds:
-        model_with_tools = model.bind_tools(TOOLS)
-    else:
-        prompt += LAST_ROUND_NOTE
-        tool_choice = no_tool_choice(settings.model_for(ctx.tier))
-        # The base class types tool_choice as str; Anthropic's provider also takes a dict.
-        model_with_tools = model.bind_tools(TOOLS, tool_choice=tool_choice)  # type: ignore[arg-type]
+    async def agent(state: AskState, runtime: Runtime[RunContext]) -> dict[str, Any]:
+        ctx = runtime.context or RunContext()
+        settings = get_settings()
+        model = get_chat_model(ctx.tier, reasoning_effort=ctx.reasoning_effort)
+        # Versioned in Langfuse when tracing is on, else the code's copy (prompts.py). The SDK's
+        # fetch is synchronous (cached for minutes), so it runs off the event loop.
+        managed = await asyncio.to_thread(get_prompt, "agent-system", SYSTEM_PROMPT, settings)
+        prompt = managed.text.format(
+            today=date.today().isoformat(), coverage=", ".join(settings.coverage)
+        )
+        prompt += format_for_prompt(await load_profile(runtime.store, ctx.user_id))
 
-    history = trim_history(state["messages"], settings.history_token_budget)
-    reply = await model_with_tools.ainvoke(
-        [SystemMessage(prompt), *history], config={"metadata": managed.call_metadata()}
-    )
-    return {"messages": [reply]}
+        # Tools stay bound on the last round too: providers reject a history that contains tool
+        # calls when no tools are defined. tool_choice "none" stops new calls instead.
+        # GAP G4: tool rounds are the only cost bound; there is no per-request token budget.
+        if tool_rounds(state["messages"]) < settings.max_tool_rounds:
+            model_with_tools = model.bind_tools(tools)
+        else:
+            prompt += LAST_ROUND_NOTE
+            tool_choice = no_tool_choice(settings.model_for(ctx.tier))
+            # The base class types tool_choice as str; Anthropic's provider also takes a dict.
+            model_with_tools = model.bind_tools(tools, tool_choice=tool_choice)  # type: ignore[arg-type]
+
+        history = trim_history(state["messages"], settings.history_token_budget)
+        reply = await model_with_tools.ainvoke(
+            [SystemMessage(prompt), *history], config={"metadata": managed.call_metadata()}
+        )
+        return {"messages": [reply]}
+
+    return agent
 
 
 def build_ask_graph(
     checkpointer: BaseCheckpointSaver[Any] | None = None,
     store: BaseStore | None = None,
+    extra_tools: list[BaseTool] | None = None,
 ) -> CompiledStateGraph[AskState, RunContext, AskState, AskState]:
     """The agent graph. With a checkpointer, each thread id keeps its conversation; with a
-    store, each user keeps a profile across conversations (memory.py, profile.py)."""
+    store, each user keeps a profile across conversations (memory.py, profile.py);
+    `extra_tools` come from configured MCP servers (mcp.py)."""
+    tools = [*TOOLS, *(extra_tools or [])]
     builder = StateGraph(AskState, context_schema=RunContext)
-    builder.add_node("agent", agent)
-    builder.add_node("tools", ToolNode(TOOLS))
+    builder.add_node("agent", make_agent(tools))
+    builder.add_node("tools", ToolNode(tools))
     builder.add_edge(START, "agent")
     builder.add_conditional_edges("agent", tools_condition)  # -> "tools" or END
     builder.add_edge("tools", "agent")

@@ -16,7 +16,7 @@ import logging
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -109,6 +109,8 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
     # Shared secret for event triggers (POST /v1/triggers/...); unset = triggers disabled.
     webhook_secret: str | None = None
+    # MCP servers whose tools the agent gets, as JSON: name -> connection (mcp.py).
+    mcp_servers: dict[str, dict[str, Any]] = Field(default_factory=dict)
     # API key -> user id, as JSON: {"sk-...": "pawan"}. Empty: authentication off (auth.py).
     api_keys: dict[str, str] = Field(default_factory=dict)
     # Lets API callers pick the tier / reasoning effort per request (handy while tuning).
