@@ -22,9 +22,11 @@ from sentinel import __version__
 from sentinel.api.schemas import (
     AskRequest,
     AskResponse,
+    Finding,
     Health,
     ProfileResponse,
     Readiness,
+    ResearchResponse,
     Usage,
 )
 from sentinel.config import Settings, Tier, get_settings
@@ -80,8 +82,8 @@ class Run:
 
 
 def prepare_run(body: AskRequest, request: Request, settings: SettingsDep) -> Run:
-    """Dependency shared by both ask routes. It runs *before* any response is sent, so a bad
-    request gets a real 4xx status, even on the streaming route."""
+    """Dependency shared by the ask and research routes. It runs *before* any response is sent,
+    so a bad request gets a real 4xx status, even on the streaming route."""
     if (body.tier or body.reasoning_effort) and not settings.allow_request_overrides:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "per-request model overrides are disabled")
     # GAP G6: no authentication or rate limits; the header is trusted as sent (Phase 6).
@@ -96,12 +98,13 @@ def prepare_run(body: AskRequest, request: Request, settings: SettingsDep) -> Ru
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
 
     streaming = request.url.path.endswith("/stream")
+    researching = request.url.path.endswith("/research")
     session_id = body.session_id or new_session_id()
     handler = new_trace_handler(settings)
     usage = UsageMetadataCallbackHandler()
     config = run_config(
         settings,
-        run_name="ask_stream" if streaming else "ask",
+        run_name="research" if researching else "ask_stream" if streaming else "ask",
         user_id=ctx.user_id,
         session_id=session_id,
         thread_id=thread_id(ctx.user_id, session_id),
@@ -115,7 +118,11 @@ def prepare_run(body: AskRequest, request: Request, settings: SettingsDep) -> Ru
         session_id=session_id,
         spec=spec,
         config=config,
-        graph_input={"messages": [HumanMessage(body.question)]},
+        graph_input=(
+            {"question": body.question}
+            if researching
+            else {"messages": [HumanMessage(body.question)]}
+        ),
         handler=handler,
         usage=usage,
     )
@@ -180,6 +187,25 @@ async def ask(run: RunDep, request: Request, settings: SettingsDep) -> AskRespon
         tools_used=tools_used(result["messages"]),
         latency_ms=run.latency_ms(),
         session_id=run.session_id,
+        trace_id=run.trace_id(),
+    )
+
+
+@router.post("/v1/research", response_model=ResearchResponse, tags=["research"])
+async def research(run: RunDep, request: Request) -> ResearchResponse:
+    """Research a question with a supervisor and parallel subagents (graphs/research.py)."""
+    try:
+        result = await request.app.state.research_graph.ainvoke(
+            run.graph_input, config=run.config, context=run.ctx
+        )
+    except Exception as exc:
+        log.exception("research failed")
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "the research run failed") from exc
+    return ResearchResponse(
+        report=result["report"],
+        findings=[Finding(**f) for f in result.get("findings", [])],
+        usage=run.tokens(),
+        latency_ms=run.latency_ms(),
         trace_id=run.trace_id(),
     )
 

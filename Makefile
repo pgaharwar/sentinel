@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup env up down logs ps check lint fmt typecheck test smoke config rag-load rag-split rag-embed rag-similar rag-store rag-db rag-search rag-rerank rag-answer rag-eval rag-eval-answers rag-golden-parts rag-crosscheck rag-label rag-calibrate agent-eval psql
+.PHONY: help setup env up down logs ps check lint fmt typecheck test smoke config rag-load rag-split rag-embed rag-similar rag-store rag-db rag-search rag-rerank rag-answer rag-eval rag-eval-answers rag-golden-parts rag-crosscheck rag-label rag-calibrate agent-eval psql research
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -97,6 +97,9 @@ rag-label: ## Label the claims of the last `rag-eval-answers` run by hand (inter
 # Runs on your machine, where the labels are: the app image has the labels from its last build.
 rag-calibrate: ## Measure the faithfulness judge against the hand labels (agreement, kappa)
 	uv run sentinel rag calibrate $(or $(GOLDEN),nvda_10k)
+
+research: ## Research a question with a supervisor and parallel subagents: make research Q="..."
+	docker compose exec app sentinel research $(Q)
 
 agent-eval: ## Score the agent's tool choice, rounds and errors on its golden set
 	docker compose exec app sentinel agent eval $(or $(GOLDEN),agent)

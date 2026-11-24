@@ -43,6 +43,7 @@ from sentinel.config import ReasoningEffort, Tier, get_settings
 from sentinel.data.http import DataSourceError
 from sentinel.graphs import evaluate as agent_eval
 from sentinel.graphs.ask import build_ask_graph, tools_used
+from sentinel.graphs.research import build_research_graph
 from sentinel.graphs.state import RunContext
 from sentinel.models import ModelConfigError, build_chat_model, missing_provider_keys, spec_for
 from sentinel.observability import (
@@ -82,6 +83,40 @@ def _print_config() -> int:
     print(f"online evals:   {rate}{'' if tracing_configured(s) else ' (inactive: tracing off)'}")
     missing = missing_provider_keys(s)
     print(f"missing keys:   {', '.join(missing) if missing else 'none'}")
+    return 0
+
+
+async def _research(question: str) -> int:
+    """Run the research graph once and show its plan, each subagent's finding and the report."""
+    s = get_settings()
+    missing = missing_provider_keys(s)
+    if missing:
+        print(f"Missing API key(s): {', '.join(missing)}. Add them to .env.", file=sys.stderr)
+        return 2
+    handler = new_trace_handler(s)
+    usage = UsageMetadataCallbackHandler()
+    config = run_config(
+        s, run_name="research", user_id="cli", tags=["research"], handler=handler, usage=usage
+    )
+    started = time.perf_counter()
+    try:
+        result = await build_research_graph().ainvoke(
+            {"question": question}, config=config, context=RunContext(user_id="cli")
+        )
+    except Exception as exc:
+        print(f"Research failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        flush_traces(s)
+        return 1
+    print(f"plan:      {len(result.get('subtasks', []))} subtask(s)")
+    for finding in result.get("findings", []):
+        tools = ", ".join(finding["tools"]) or "(none)"
+        print(f"\n## {finding['question']}\n   tools: {tools}\n{finding['answer']}")
+    tokens = total_usage(usage)
+    print(f"\n=== report ===\n{result['report']}\n")
+    print(f"{time.perf_counter() - started:.1f} s, {tokens['total_tokens']:,} tokens (all calls)")
+    if url := trace_url(s, trace_id_of(handler)):
+        print(f"trace:     {url}")
+    flush_traces(s)
     return 0
 
 
@@ -958,6 +993,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="sentinel")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("config", help="print the effective model and tracing configuration")
+    research_cmd = sub.add_parser(
+        "research", help="research a question with a supervisor and parallel subagents"
+    )
+    research_cmd.add_argument("question", nargs="+", help="the question (quotes optional)")
     smoke = sub.add_parser("smoke", help="make one real model call through the graph")
     smoke.add_argument("--tier", choices=[t.value for t in Tier], default=Tier.FAST.value)
     smoke.add_argument("--effort", choices=list(get_args(ReasoningEffort)), default=None)
@@ -1071,6 +1110,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_rag_calibrate(args.golden))
     if args.command == "agent" and args.step == "eval":
         return asyncio.run(_agent_eval(args.golden))
+    if args.command == "research":
+        return asyncio.run(_research(" ".join(args.question)))
     return asyncio.run(_smoke(Tier(args.tier), args.effort, args.question))
 
 
