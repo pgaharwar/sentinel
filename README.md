@@ -114,6 +114,13 @@ ticker) returns an error message to
 the model instead of crashing the run, so the answer says what is missing. After
 `SENTINEL_MAX_TOOL_ROUNDS` rounds the model must answer with what it has.
 
+**Research mode (supervisor and subagents).** For questions that span companies ("Compare
+NVIDIA's and AMD's exposure to China export controls"), `POST /v1/research` or
+`make research Q="..."` runs a supervisor graph (`graphs/research.py`): it plans up to five
+self-contained subtasks, fans them out with `Send` to subagents (the research agent, each with
+a fresh context) running in parallel, then writes one report from their findings, keeping their
+sources. More model calls than `/v1/ask`, with no shared budget yet (gap G24).
+
 **Evaluate the agent:** run 17 golden questions through the agent, each with the tools a good
 run must call (and, where it matters, the company or period it must ask for), and report per
 question whether those tools ran (plus any extra ones), whether the arguments were right, the
@@ -246,6 +253,7 @@ make rag-calibrate
 | GET | `/health/ready` | Database reachable, model keys present, tracing on/off |
 | POST | `/v1/ask` | Answer a question: `{question, session_id?, tier?, reasoning_effort?}`; the response includes `session_id` |
 | POST | `/v1/ask/stream` | Same, streamed as Server-Sent Events (see below) |
+| POST | `/v1/research` | Research mode: a supervisor splits the question, subagents research the parts in parallel, it writes the report: `{report, findings[], usage, latency_ms, trace_id}` |
 | GET | `/v1/profile` | What Sentinel remembers about you: `{watchlist, preferences}` |
 | DELETE | `/v1/profile` | Forget all of it |
 

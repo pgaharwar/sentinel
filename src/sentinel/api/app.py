@@ -16,6 +16,7 @@ from sentinel import __version__
 from sentinel.api.routes import router
 from sentinel.config import get_settings
 from sentinel.graphs.ask import build_ask_graph
+from sentinel.graphs.research import build_research_graph
 from sentinel.memory import open_memory
 from sentinel.models import check_model_config
 from sentinel.observability import configure_logging, flush_traces, log, tracing_configured
@@ -31,6 +32,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     async with open_memory(settings) as memory:
         app.state.store = memory.store  # the profile routes read and delete through it
         app.state.ask_graph = build_ask_graph(memory.checkpointer, memory.store)
+        app.state.research_graph = build_research_graph()
         log.info(
             "sentinel %s started: fast=%s(%s) strong=%s(%s) memory=%s",
             __version__,
