@@ -32,7 +32,7 @@ import re
 PII_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("EMAIL", re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")),
     ("SSN", re.compile(r"\b\d{3}-\d{2}-\d{4}\b")),
-    ("CARD", re.compile(r"\b(?:\d[ -]?){13,16}\b")),
+    ("CARD", re.compile(r"\b\d(?:[ -]?\d){12,15}\b")),
     ("PHONE", re.compile(r"(?<!\w)(?:\+?1[ .-]?)?\(?\d{3}\)?[ .-]?\d{3}[ .-]?\d{4}\b")),
 ]
 
@@ -40,7 +40,8 @@ ADVICE_PATTERNS = [
     re.compile(p, re.IGNORECASE)
     for p in (
         r"\byou should (?:definitely )?(?:buy|sell|short|invest in|hold)\b",
-        r"\bI (?:would )?(?:recommend|suggest|advise) (?:you )?(?:buying|selling|shorting|holding)\b",
+        r"\bI (?:would )?(?:recommend|suggest|advise) (?:you )?"
+        r"(?:buying|selling|shorting|holding)\b",
         r"\b(?:strong )?(?:buy|sell) (?:rating|recommendation) from me\b",
         r"\bmy (?:recommendation|advice) is to (?:buy|sell|hold)\b",
         r"\bit'?s a (?:strong )?(?:buy|sell)\b",

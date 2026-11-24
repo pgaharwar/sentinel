@@ -42,6 +42,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             settings.strong_reasoning_effort,
             "on" if memory.checkpointer else "off",
         )
+        if not settings.api_keys:
+            log.warning("authentication off: set SENTINEL_API_KEYS; x-user-id is trusted")
         yield
     flush_traces(settings)
 

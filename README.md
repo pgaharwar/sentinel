@@ -66,6 +66,7 @@ All settings are environment variables (see [`.env.example`](.env.example)).
 | `SENTINEL_ALLOW_REQUEST_OVERRIDES` | `true` | Let API callers choose `tier` / `reasoning_effort` per request (must be `false` in prod) |
 | `SENTINEL_DATABASE_URL` | local Postgres | App database (pgvector) |
 | `SENTINEL_TRACING_ENABLED` | `true` | Send traces to Langfuse when its keys are set |
+| `SENTINEL_API_KEYS` | (empty) | JSON object of API key -> user id, e.g. `{"sk-abc": "pawan"}`. Set: every `/v1` route needs `Authorization: Bearer <key>`. Empty: authentication off and `x-user-id` is trusted (development only) |
 | `SENTINEL_ONLINE_EVAL_RATE` | `0` | Share of answers (0 to 1) the grounding judges score after the response, as a `grounded` score on the trace; two judge calls each. `1` judges every answer (fine at low traffic) |
 | `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | | Provider keys, read by the SDKs |
 | `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` / `LANGFUSE_BASE_URL` | generated | Tracing |
@@ -260,7 +261,21 @@ make rag-calibrate
 `usage` counts the tokens of **every** model call in the run: each agent step and the calls
 tools make (the reranker inside `search_filings`), so it should match the trace in Langfuse.
 
-Callers can pass `x-user-id` (until authentication lands in Phase 6) and `x-request-id`.
+**Authentication.** With `SENTINEL_API_KEYS` set, send `Authorization: Bearer <key>`; the key
+decides the user (conversations, profile), and `x-user-id` is ignored. Without keys (local
+development) `x-user-id` is trusted, and the app logs a warning at startup. Callers can always
+pass `x-request-id`.
+
+**Guardrails** (`guardrails.py`), checks in code around the model:
+
+- **PII masking on the way in:** email addresses, phone numbers, SSNs and card numbers in a
+  question become `[EMAIL]`, `[PHONE]`, ... before the agent runs, so the model provider,
+  traces and memory never see them.
+- **Advice check on the way out:** an answer that reads like a buy/sell recommendation gets a
+  compliance note appended.
+
+Responses list what fired in `guardrails` (`["pii:EMAIL", "advice"]`). On the stream, tokens
+are sent before the check, so the note arrives in the `done` event (gap G25).
 
 **Conversations.** Every response returns a `session_id`; send it back with the next question
 to continue the conversation (the agent sees the earlier questions, answers and tool results).

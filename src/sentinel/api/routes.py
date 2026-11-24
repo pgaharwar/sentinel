@@ -29,11 +29,13 @@ from sentinel.api.schemas import (
     ResearchResponse,
     Usage,
 )
+from sentinel.auth import authenticate
 from sentinel.config import Settings, Tier, get_settings
 from sentinel.db import check_database
 from sentinel.graphs import online_eval
 from sentinel.graphs.ask import tools_used
 from sentinel.graphs.state import RunContext
+from sentinel.guardrails import ADVICE_NOTE, check_answer, mask_pii
 from sentinel.memory import new_session_id, thread_id
 from sentinel.models import (
     ModelConfigError,
@@ -66,6 +68,7 @@ class Run:
     config: RunnableConfig
     graph_input: dict[str, Any]
     handler: Any = None
+    guardrails: list[str] = field(default_factory=list)  # checks that fired, e.g. "pii:EMAIL"
     # Counts the tokens of every model call in the run: the agent's and the reranker's inside
     # search_filings. The last reply's own usage_metadata covers only that one call.
     usage: UsageMetadataCallbackHandler = field(default_factory=UsageMetadataCallbackHandler)
@@ -86,8 +89,10 @@ def prepare_run(body: AskRequest, request: Request, settings: SettingsDep) -> Ru
     so a bad request gets a real 4xx status, even on the streaming route."""
     if (body.tier or body.reasoning_effort) and not settings.allow_request_overrides:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "per-request model overrides are disabled")
-    # GAP G6: no authentication or rate limits; the header is trusted as sent (Phase 6).
-    user_id = user_of(request)
+    # GAP G6: no per-user rate limits or quotas yet (Phase 10).
+    user_id = authenticate(request, settings)
+    # Personal data never reaches the model, traces or memory (guardrails.py).
+    question, pii = mask_pii(body.question)
     ctx = RunContext(
         user_id=user_id, tier=body.tier or Tier.FAST, reasoning_effort=body.reasoning_effort
     )
@@ -119,12 +124,11 @@ def prepare_run(body: AskRequest, request: Request, settings: SettingsDep) -> Ru
         spec=spec,
         config=config,
         graph_input=(
-            {"question": body.question}
-            if researching
-            else {"messages": [HumanMessage(body.question)]}
+            {"question": question} if researching else {"messages": [HumanMessage(question)]}
         ),
         handler=handler,
         usage=usage,
+        guardrails=[f"pii:{kind}" for kind in pii],
     )
 
 
@@ -176,10 +180,10 @@ async def ask(run: RunDep, request: Request, settings: SettingsDep) -> AskRespon
         log.exception("ask failed")
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, "the model call failed") from exc
 
-    reply = result["messages"][-1]
+    answer, flags = check_answer(result["messages"][-1].text)
     online_eval.schedule(result["messages"], run.trace_id(), settings)  # after the response
     return AskResponse(
-        answer=reply.text,
+        answer=answer,
         model=run.spec.model,
         tier=run.ctx.tier,
         reasoning_effort=run.spec.reasoning_effort,
@@ -187,6 +191,7 @@ async def ask(run: RunDep, request: Request, settings: SettingsDep) -> AskRespon
         tools_used=tools_used(result["messages"]),
         latency_ms=run.latency_ms(),
         session_id=run.session_id,
+        guardrails=run.guardrails + flags,
         trace_id=run.trace_id(),
     )
 
@@ -201,11 +206,13 @@ async def research(run: RunDep, request: Request) -> ResearchResponse:
     except Exception as exc:
         log.exception("research failed")
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, "the research run failed") from exc
+    report, flags = check_answer(result["report"])
     return ResearchResponse(
-        report=result["report"],
+        report=report,
         findings=[Finding(**f) for f in result.get("findings", [])],
         usage=run.tokens(),
         latency_ms=run.latency_ms(),
+        guardrails=run.guardrails + flags,
         trace_id=run.trace_id(),
     )
 
@@ -281,7 +288,10 @@ async def ask_stream(
         log.exception("ask_stream failed")
         yield ServerSentEvent(event="error", data={"message": "the model call failed"})
         return
-    online_eval.schedule(final.get("messages", []), run.trace_id(), settings)
+    messages = final.get("messages", [])
+    online_eval.schedule(messages, run.trace_id(), settings)
+    # GAP G25: the tokens are already sent; the advice note can only follow in the done event.
+    _, flags = check_answer(messages[-1].text if messages else "")
     yield ServerSentEvent(
         event="done",
         data={
@@ -292,17 +302,14 @@ async def ask_stream(
             "usage": run.tokens().model_dump(),
             "latency_ms": run.latency_ms(),
             "session_id": run.session_id,
+            "guardrails": run.guardrails + flags,
+            "note": ADVICE_NOTE.strip() if "advice" in flags else None,
             "trace_id": run.trace_id(),
         },
     )
 
 
 # --- the long-term profile: what the agent remembers about a user (profile.py) ---------------
-
-
-def user_of(request: Request) -> str:
-    # The user is whoever the header says, until authentication (gap G6, Phase 6).
-    return request.headers.get("x-user-id", "anonymous")[:128]
 
 
 def store_of(request: Request) -> BaseStore:
@@ -313,13 +320,15 @@ def store_of(request: Request) -> BaseStore:
 
 
 @router.get("/v1/profile", response_model=ProfileResponse, tags=["profile"])
-async def get_profile(request: Request) -> ProfileResponse:
+async def get_profile(request: Request, settings: SettingsDep) -> ProfileResponse:
     """What the agent remembers about you across conversations."""
-    profile = await load_profile(store_of(request), user_of(request))
+    user_id = authenticate(request, settings)  # before anything else: 401 beats 503
+    profile = await load_profile(store_of(request), user_id)
     return ProfileResponse(watchlist=profile.watchlist, preferences=profile.preferences)
 
 
 @router.delete("/v1/profile", status_code=204, tags=["profile"])
-async def forget_profile(request: Request) -> None:
+async def forget_profile(request: Request, settings: SettingsDep) -> None:
     """Forget everything the agent remembers about you."""
-    await delete_profile(store_of(request), user_of(request))
+    user_id = authenticate(request, settings)
+    await delete_profile(store_of(request), user_id)
