@@ -282,8 +282,10 @@ def test_agent_eval_command_prints_rows_and_a_summary(
     monkeypatch.setattr(ask, "get_chat_model", lambda *a, **k: model)
     use_judges(monkeypatch, "190.50")  # the quote claim: say the tool results don't support it
 
-    assert main(["agent", "eval", "tiny"]) == 0
+    # The CI quality gate: 1 of 2 goals met is below 60%, so the run fails.
+    assert main(["agent", "eval", "tiny", "--min-goal", "0.6"]) == 1
     out = capsys.readouterr().out
+    assert "FAILED: goal met 50% is below --min-goal 60%" in out
     assert "golden set: tiny (2 questions)" in out
     # Wrong arguments, an unexpected error (the bad ticker) and an ungrounded claim: not met.
     assert "NO   ok    miss -       0.00      1     1!" in out

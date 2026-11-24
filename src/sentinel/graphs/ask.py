@@ -14,6 +14,7 @@ memory, the model sees the current turn plus as many earlier turns as fit in a t
 
 from __future__ import annotations
 
+import asyncio
 from datetime import date
 from typing import Any
 
@@ -30,6 +31,7 @@ from sentinel.graphs.context import trim_history
 from sentinel.graphs.state import AskState, RunContext
 from sentinel.models import get_chat_model
 from sentinel.profile import format_for_prompt, load_profile
+from sentinel.prompts import get_prompt
 from sentinel.tools import TOOLS
 
 SYSTEM_PROMPT = """You are Sentinel, a financial research assistant for an individual investor. \
@@ -99,7 +101,10 @@ async def agent(state: AskState, runtime: Runtime[RunContext]) -> dict[str, Any]
     ctx = runtime.context or RunContext()
     settings = get_settings()
     model = get_chat_model(ctx.tier, reasoning_effort=ctx.reasoning_effort)
-    prompt = SYSTEM_PROMPT.format(
+    # Versioned in Langfuse when tracing is on, else the code's copy (prompts.py). The SDK's
+    # fetch is synchronous (cached for minutes), so it runs off the event loop.
+    managed = await asyncio.to_thread(get_prompt, "agent-system", SYSTEM_PROMPT, settings)
+    prompt = managed.text.format(
         today=date.today().isoformat(), coverage=", ".join(settings.coverage)
     )
     prompt += format_for_prompt(await load_profile(runtime.store, ctx.user_id))
@@ -116,7 +121,9 @@ async def agent(state: AskState, runtime: Runtime[RunContext]) -> dict[str, Any]
         model_with_tools = model.bind_tools(TOOLS, tool_choice=tool_choice)  # type: ignore[arg-type]
 
     history = trim_history(state["messages"], settings.history_token_budget)
-    reply = await model_with_tools.ainvoke([SystemMessage(prompt), *history])
+    reply = await model_with_tools.ainvoke(
+        [SystemMessage(prompt), *history], config={"metadata": managed.call_metadata()}
+    )
     return {"messages": [reply]}
 
 

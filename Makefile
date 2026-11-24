@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup env up down logs ps check lint fmt typecheck test smoke config rag-load rag-split rag-embed rag-similar rag-store rag-db rag-search rag-rerank rag-answer rag-eval rag-eval-answers rag-golden-parts rag-crosscheck rag-label rag-calibrate agent-eval psql research reports worker-logs
+.PHONY: help setup env up down logs ps check lint fmt typecheck test smoke config rag-load rag-split rag-embed rag-similar rag-store rag-db rag-search rag-rerank rag-answer rag-eval rag-eval-answers rag-golden-parts rag-crosscheck rag-label rag-calibrate agent-eval psql research reports worker-logs prompts-push
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -103,6 +103,9 @@ reports: ## Your latest background reports (autonomous mode)
 
 worker-logs: ## Follow the autonomous-mode worker
 	docker compose logs -f worker
+
+prompts-push: ## Upload the code's managed prompts to Langfuse as new production versions
+	docker compose exec app sentinel prompts push
 
 research: ## Research a question with a supervisor and parallel subagents: make research Q="..."
 	docker compose exec app sentinel research $(Q)

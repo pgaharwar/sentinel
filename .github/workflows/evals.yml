@@ -1,0 +1,63 @@
+# Evals with real models: weekly, and on demand (Actions tab -> Evals -> Run workflow).
+# Not on every pull request: each run costs model calls and takes minutes. The quality gate is
+# --min-goal: the job fails when too few agent questions meet their goal (docs/EVALS.md).
+# Needs repository secrets: OPENAI_API_KEY (and ANTHROPIC_API_KEY if a tier uses it),
+# FINNHUB_API_KEY, SENTINEL_SEC_USER_AGENT; optional LANGFUSE_* to trace the runs.
+name: Evals
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"   # Mondays 06:17 UTC
+  workflow_dispatch:
+    inputs:
+      min_goal:
+        description: "Fail when the agent's goal-met share is below this (0-1)"
+        default: "0.8"
+
+permissions:
+  contents: read
+
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: sentinel
+          POSTGRES_PASSWORD: sentinel
+          POSTGRES_DB: sentinel
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U sentinel -d sentinel"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      SENTINEL_DATABASE_URL: postgresql://sentinel:sentinel@localhost:5432/sentinel
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
+      SENTINEL_SEC_USER_AGENT: ${{ secrets.SENTINEL_SEC_USER_AGENT }}
+      LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
+      LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
+      LANGFUSE_BASE_URL: ${{ secrets.LANGFUSE_BASE_URL }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked --no-dev
+      - name: Index NVIDIA's latest 10-K (RAG steps 1-4)
+        run: |
+          uv run sentinel rag load NVDA
+          uv run sentinel rag split NVDA
+          uv run sentinel rag embed NVDA
+          uv run sentinel rag store NVDA
+      - name: Retrieval eval
+        run: uv run sentinel rag eval nvda_10k | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Agent eval (quality gate)
+        run: |
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          uv run sentinel agent eval agent --min-goal "${{ inputs.min_goal || '0.8' }}" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
