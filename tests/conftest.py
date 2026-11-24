@@ -7,6 +7,7 @@ from collections.abc import Iterator
 import httpx
 import pytest
 
+from sentinel import tools
 from sentinel.config import get_settings
 from sentinel.data import edgar, finnhub, http
 from sentinel.models import build_chat_model
@@ -30,6 +31,7 @@ def _clear_caches() -> None:
     build_chat_model.cache_clear()
     edgar.cache.clear()
     finnhub.cache.clear()
+    tools.search_cache.clear()
 
 
 def _no_network(request: httpx.Request) -> httpx.Response:
