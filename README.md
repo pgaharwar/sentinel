@@ -68,6 +68,8 @@ All settings are environment variables (see [`.env.example`](.env.example)).
 | `SENTINEL_TRACING_ENABLED` | `true` | Send traces to Langfuse when its keys are set |
 | `SENTINEL_REDIS_URL` | `redis://localhost:6379/0` | The job queue for autonomous mode (Compose sets it to its `queue` service) |
 | `SENTINEL_WEBHOOK_SECRET` | (unset) | Shared secret for event triggers (`x-webhook-secret` header); unset disables them |
+| `SENTINEL_RATE_LIMIT_PER_MINUTE` | `30` | Requests per user per minute on the ask, research and jobs routes (0 = no limit); over it: 429 with `Retry-After` |
+| `SENTINEL_ROUTING` | `off` | `heuristic`: comparison, multi-company or long questions go to the strong tier when the request doesn't pick one |
 | `SENTINEL_MCP_SERVERS` | (empty) | MCP servers whose tools the agent gets, as JSON: `{"fetch": {"transport": "stdio", "command": "uvx", "args": ["mcp-server-fetch"]}}` |
 | `SENTINEL_API_KEYS` | (empty) | JSON object of API key -> user id, e.g. `{"sk-abc": "pawan"}`. Set: every `/v1` route needs `Authorization: Bearer <key>`. Empty: authentication off and `x-user-id` is trusted (development only) |
 | `SENTINEL_ONLINE_EVAL_RATE` | `0` | Share of answers (0 to 1) the grounding judges score after the response, as a `grounded` score on the trace; two judge calls each. `1` judges every answer (fine at low traffic) |
@@ -153,6 +155,13 @@ conversation memory, and the stream doesn't report them yet (G31).
 
 Known shortcuts: a crashed worker loses its current job and nothing is retried (G28), one job
 at a time (G29), connections aren't pooled (G27), triggers scan every profile (G30).
+
+**Rate limits, routing, caching.** Each user gets `SENTINEL_RATE_LIMIT_PER_MINUTE` requests
+per minute, counted in Redis (`ratelimit.py`: a fixed window; if Redis is down, requests go
+through). With `SENTINEL_ROUTING=heuristic`, questions that compare, rank, name three or more
+companies or years, or run long go to the strong tier (`routing.py`); the response's `tier`
+shows the choice. `search_filings` reuses its passages for the same question within an hour,
+which saves the reranker's calls (per process: gap G12).
 
 **MCP.** Sentinel is an MCP server: `sentinel mcp` serves its research tools (quote, profile,
 financials, filings list, filings search) and `ask` (the whole agent) over stdio, so Claude

@@ -109,6 +109,10 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
     # Shared secret for event triggers (POST /v1/triggers/...); unset = triggers disabled.
     webhook_secret: str | None = None
+    # Requests per user per minute (0 = no limit), counted in Redis (ratelimit.py).
+    rate_limit_per_minute: int = Field(default=30, ge=0)
+    # "heuristic": hard-looking questions go to the strong tier (routing.py); "off": fast tier.
+    routing: Literal["off", "heuristic"] = "off"
     # MCP servers whose tools the agent gets, as JSON: name -> connection (mcp.py).
     mcp_servers: dict[str, dict[str, Any]] = Field(default_factory=dict)
     # API key -> user id, as JSON: {"sk-...": "pawan"}. Empty: authentication off (auth.py).

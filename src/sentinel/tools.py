@@ -26,13 +26,16 @@ from langgraph.types import interrupt
 from sentinel.config import get_settings
 from sentinel.data import edgar, finnhub
 from sentinel.data.companies import Company, normalize_ticker
-from sentinel.data.http import DataSourceError
+from sentinel.data.http import DataSourceError, TTLCache
 from sentinel.profile import apply_update, load_profile, save_profile
 from sentinel.rag import store
 from sentinel.rag.generate import source_label
 from sentinel.rag.retrieve import retrieve
 
 log = logging.getLogger("sentinel.tools")
+
+SEARCH_TTL_S = 3600
+search_cache = TTLCache()  # search_filings results, per process (gap G12)
 
 
 async def _sec_company(ticker: str) -> Company:
@@ -133,9 +136,8 @@ async def search_filings(
         form: Only "10-K" (annual) or "10-Q" (quarterly) filings.
     """
 
-    async def fetch() -> Any:
+    async def search(symbol: str | None) -> Any:
         settings = get_settings()
-        symbol = normalize_ticker(ticker) if ticker else None
         try:
             # GAP G1: one short-lived connection per search, no pool (docs/GAPS.md).
             async with await store.connect(settings.database_url) as conn:
@@ -150,6 +152,13 @@ async def search_filings(
             {"source": source_label(p), "url": p.url, "relevance": p.score, "text": p.text}
             for p in passages
         ]
+
+    async def fetch() -> Any:
+        # The same question within the hour reuses the passages: a search costs ~20 reranker
+        # calls. Errors and "nothing found" aren't cached, so a newly indexed filing shows up.
+        symbol = normalize_ticker(ticker) if ticker else None
+        key = f"{symbol}|{form}|{' '.join(question.lower().split())}"
+        return await search_cache.get_or_fetch(key, SEARCH_TTL_S, lambda: search(symbol))
 
     return await _run("search_filings", fetch)
 

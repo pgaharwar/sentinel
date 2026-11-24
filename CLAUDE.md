@@ -122,6 +122,8 @@ src/sentinel/
   db.py              Postgres access
   auth.py            authentication: API key -> user id
   guardrails.py      PII masking on the way in, advice check on the way out
+  ratelimit.py       per-user requests per minute (Redis fixed window)
+  routing.py         picks the model tier from the question (when enabled)
   memory.py          memory in Postgres: checkpointer (thread = user + session) and store
   profile.py         long-term memory: the per-user profile (watchlist, preferences)
   mcp.py             MCP: Sentinel's tools as a server; configured servers' tools for the agent

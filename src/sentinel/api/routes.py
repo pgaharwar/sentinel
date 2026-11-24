@@ -54,6 +54,8 @@ from sentinel.observability import (
     tracing_configured,
 )
 from sentinel.profile import delete_profile, load_profile
+from sentinel.ratelimit import check_rate
+from sentinel.routing import choose_tier
 
 log = logging.getLogger("sentinel.api")
 router = APIRouter()
@@ -86,7 +88,7 @@ class Run:
         return Usage(**total_usage(self.usage))
 
 
-def prepare_run(body: AskRequest, request: Request, settings: SettingsDep) -> Run:
+async def prepare_run(body: AskRequest, request: Request, settings: SettingsDep) -> Run:
     """Dependency shared by the ask and research routes. It runs *before* any response is sent,
     so a bad request gets a real 4xx status, even on the streaming route."""
     if (body.tier or body.reasoning_effort) and not settings.allow_request_overrides:
@@ -94,23 +96,25 @@ def prepare_run(body: AskRequest, request: Request, settings: SettingsDep) -> Ru
     # Personal data never reaches the model, traces or memory (guardrails.py).
     question, pii = mask_pii(body.question)
     researching = request.url.path.endswith("/research")
-    run = start_run(
+    # The caller's tier wins; otherwise routing may pick one from the question (routing.py).
+    tier = body.tier or (choose_tier(question) if settings.routing == "heuristic" else None)
+    run = await start_run(
         request,
         settings,
         session_id=body.session_id or new_session_id(),
         graph_input=(
             {"question": question} if researching else {"messages": [HumanMessage(question)]}
         ),
-        tier=body.tier,
+        tier=tier,
         reasoning_effort=body.reasoning_effort,
     )
     run.guardrails = [f"pii:{kind}" for kind in pii]
     return run
 
 
-def prepare_resume(body: ResumeRequest, request: Request, settings: SettingsDep) -> Run:
+async def prepare_resume(body: ResumeRequest, request: Request, settings: SettingsDep) -> Run:
     """A paused conversation continues with the user's decision instead of a new question."""
-    return start_run(
+    return await start_run(
         request,
         settings,
         session_id=body.session_id,
@@ -118,7 +122,7 @@ def prepare_resume(body: ResumeRequest, request: Request, settings: SettingsDep)
     )
 
 
-def start_run(
+async def start_run(
     request: Request,
     settings: Settings,
     *,
@@ -128,8 +132,8 @@ def start_run(
     reasoning_effort: ReasoningEffort | None = None,
 ) -> Run:
     """Who's asking, which model, and the run's config (tracing, token count, thread)."""
-    # GAP G6: no per-user rate limits or quotas yet (Phase 10).
     user_id = authenticate(request, settings)
+    await enforce_rate_limit(request, settings, user_id)
     ctx = RunContext(user_id=user_id, tier=tier or Tier.FAST, reasoning_effort=reasoning_effort)
     spec = spec_for(ctx.tier, settings, reasoning_effort=ctx.reasoning_effort)
     try:
@@ -161,6 +165,17 @@ def start_run(
         handler=handler,
         usage=usage,
     )
+
+
+async def enforce_rate_limit(request: Request, settings: Settings, user_id: str) -> None:
+    """429 with Retry-After when the user is over their requests per minute (ratelimit.py)."""
+    retry_after = await check_rate(request.app.state.redis, user_id, settings.rate_limit_per_minute)
+    if retry_after is not None:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            f"over {settings.rate_limit_per_minute} requests per minute",
+            headers={"Retry-After": str(retry_after)},
+        )
 
 
 RunDep = Annotated[Run, Depends(prepare_run)]

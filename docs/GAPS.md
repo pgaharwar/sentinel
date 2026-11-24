@@ -25,7 +25,6 @@ operations**.
 | G3 | hot path | `rag/rerank.py` `rerank`, `rag/labels.py` `rejudge` | A shared limit on concurrent model calls: each search fires 20 at once | Several searches or users together hit provider rate limits (429) and cost spikes | A process-wide semaphore (later a shared limiter) |
 | G4 | hot path | `graphs/ask.py` `agent` | A per-request token or cost budget; only tool rounds are capped | A question that searches several times costs several times as much, with no ceiling | A budget checked before expensive steps, with a clear "stopped at budget" answer |
 | G5 | hot path | `rag/generate.py` `format_passages`, `tools.py` `search_filings` | Marking retrieved text as untrusted data | Instructions inside a passage reach the model as plain text (prompt injection) | Passages wrapped and labelled as data; prompts say to ignore instructions in them; an eval case |
-| G6 | hot path | `api/routes.py` `prepare_run` | Per-user rate limits and quotas (authentication exists: API keys, `auth.py`) | A valid key can spend without limit; with no keys configured, anyone who reaches the API can | Per-user rate limits and quotas (Phase 10) |
 | G7 | data | `rag/schema.sql` | Migrations: the schema is `CREATE ... IF NOT EXISTS`; `vector(1536)` is fixed | A schema change or a new embedding size means dropping the table and re-indexing by hand | Migrations (Alembic or numbered SQL files) run at deploy |
 | G8 | data | `rag/__init__.py` (the `rag` commands) | Automatic ingestion: filings are indexed only when someone runs the commands | New filings are missing until someone notices | An idempotent ingestion job per covered company, on a schedule (Phase 7) |
 | G9 | data | `rag/load.py` `download_once` | Shared storage for raw filings: they're cached on local disk (`.data/raw/`) | Not shared between machines; lost with the volume | Object storage (S3 or MinIO) |
@@ -73,3 +72,4 @@ Not gaps, for contrast:
 | Id | Gap | Closed in |
 | --- | --- | --- |
 | G17 | A checkpointer: conversations weren't persisted | #58 (Postgres checkpointer, `memory.py`) |
+| G6 | Authentication and per-user rate limits | #64 (API keys, `auth.py`) and #69 (per-user requests per minute in Redis, `ratelimit.py`); spending budgets stay open as G4 and G24 |
