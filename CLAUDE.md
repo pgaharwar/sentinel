@@ -142,6 +142,7 @@ src/sentinel/
                      answers on their traces; golden/ question sets)
   api/               FastAPI app, routes (jobs.py: autonomous-mode routes), schemas
   cli.py             `sentinel config | smoke | rag ... | agent eval | research | worker | mcp`
+deploy/k8s/          Kubernetes manifests (Kustomize): API, worker, config
 tests/               pytest suite (fake and scripted models, mocked HTTP; fakes.py, fixtures/)
 scripts/             developer scripts (init_env.py)
 ```
