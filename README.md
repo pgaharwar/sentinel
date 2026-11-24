@@ -153,6 +153,14 @@ conversation memory, and the stream doesn't report them yet (G31).
 Known shortcuts: a crashed worker loses its current job and nothing is retried (G28), one job
 at a time (G29), connections aren't pooled (G27), triggers scan every profile (G30).
 
+**Evals in CI and prompt versions.** The `Evals` GitHub workflow (weekly, or run it from the
+Actions tab) indexes NVIDIA's 10-K and runs the retrieval and agent evals with real models; it
+fails when the agent's goal-met share drops below `--min-goal` (default 0.8). It needs the API
+keys as repository secrets. The agent's system prompt is versioned in Langfuse when tracing is
+on: `make prompts-push` uploads the code's version as `production`, edits in Langfuse take
+effect within five minutes, and every model call records the prompt version. Suggested Langfuse
+dashboard widgets are in [`docs/EVALS.md`](docs/EVALS.md#8-operational-metrics).
+
 **Evaluate the agent:** run 17 golden questions through the agent, each with the tools a good
 run must call (and, where it matters, the company or period it must ask for), and report per
 question whether those tools ran (plus any extra ones), whether the arguments were right, the

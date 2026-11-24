@@ -88,6 +88,21 @@ def _print_config() -> int:
     return 0
 
 
+def _prompts_push() -> int:
+    """Upload the code's managed prompts to Langfuse as new `production` versions."""
+    from sentinel.graphs.ask import SYSTEM_PROMPT
+    from sentinel.prompts import push_prompt
+
+    settings = get_settings()
+    if not tracing_configured(settings):
+        print("Langfuse isn't configured (LANGFUSE_PUBLIC_KEY / SECRET_KEY).", file=sys.stderr)
+        return 2
+    version = push_prompt("agent-system", SYSTEM_PROMPT)
+    print(f"agent-system: version {version}, labelled production")
+    flush_traces(settings)
+    return 0
+
+
 async def _worker() -> int:
     """Run the autonomous-mode worker until stopped (Ctrl+C or SIGTERM from Docker)."""
     import signal
@@ -895,7 +910,7 @@ def _print_answer_summary(results: list[rag_eval_answers.AnswerResult]) -> None:
     print(f"a judge skipped something in   {skipped} answers")
 
 
-async def _agent_eval(golden: str) -> int:
+async def _agent_eval(golden: str, min_goal: float | None = None) -> int:
     settings = get_settings()
     path = agent_eval.GOLDEN_DIR / f"{golden}.json"
     if not path.exists():
@@ -991,7 +1006,13 @@ async def _agent_eval(golden: str) -> int:
     print(f"time:            {seconds:.0f} s for {n} questions, {failed} failed")
     print(f"traces:          {traces}")
     flush_traces(settings)
-    return 0 if not failed else 1
+    if failed:
+        return 1
+    # A quality gate for CI: fail the run when too few goals were met.
+    if min_goal is not None and goals_met / n < min_goal:
+        print(f"FAILED: goal met {goals_met / n:.0%} is below --min-goal {min_goal:.0%}")
+        return 1
+    return 0
 
 
 def _print_ranking(title: str, hits: list[rag_search.Hit]) -> None:
@@ -1021,6 +1042,9 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("config", help="print the effective model and tracing configuration")
     sub.add_parser("worker", help="run the autonomous-mode worker (jobs, schedules)")
+    prompts_cmd = sub.add_parser("prompts", help="prompt versioning in Langfuse")
+    prompts_steps = prompts_cmd.add_subparsers(dest="step", required=True)
+    prompts_steps.add_parser("push", help="upload the code's prompts as new production versions")
     research_cmd = sub.add_parser(
         "research", help="research a question with a supervisor and parallel subagents"
     )
@@ -1098,6 +1122,9 @@ def main(argv: list[str] | None = None) -> int:
         "eval", help="run the golden questions through the agent; score tools, rounds, errors"
     )
     agent_evaluate.add_argument("golden", nargs="?", default="agent", help="golden set name")
+    agent_evaluate.add_argument(
+        "--min-goal", type=float, help="exit 1 when the share of goals met is below this (0-1)"
+    )
     args = parser.parse_args(argv)
     # A question can arrive as several words: typed without quotes, or split at the spaces by
     # an IDE run configuration. Either way it's one question.
@@ -1137,7 +1164,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "rag" and args.step == "calibrate":
         return asyncio.run(_rag_calibrate(args.golden))
     if args.command == "agent" and args.step == "eval":
-        return asyncio.run(_agent_eval(args.golden))
+        return asyncio.run(_agent_eval(args.golden, args.min_goal))
+    if args.command == "prompts" and args.step == "push":
+        return _prompts_push()
     if args.command == "worker":
         return asyncio.run(_worker())
     if args.command == "research":

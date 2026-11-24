@@ -64,6 +64,7 @@ Every change should make the concepts easier to follow, not harder.
 | Score the agent's tools, rounds and errors on its golden set | `make agent-eval` |
 | Research mode: supervisor and parallel subagents | `make research Q="..."` |
 | Background reports; the worker's log | `make reports U=<user>`, `make worker-logs` |
+| Upload the agent's prompt to Langfuse (new production version) | `make prompts-push` |
 | SQL prompt in the app database | `make psql` |
 
 ## Code style: simple and readable
@@ -123,6 +124,7 @@ src/sentinel/
   guardrails.py      PII masking on the way in, advice check on the way out
   memory.py          memory in Postgres: checkpointer (thread = user + session) and store
   profile.py         long-term memory: the per-user profile (watchlist, preferences)
+  prompts.py         prompt versioning: Langfuse production version, code as fallback
   jobs.py            autonomous mode: Redis job queue, worker, schedules, triggers, reports
   data/              data sources: http.py (retries, cache), edgar.py, finnhub.py, companies.py
   tools.py           agent tools (return JSON or "Error: ..." text, never raise)

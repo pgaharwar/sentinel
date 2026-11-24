@@ -538,6 +538,35 @@ Not quality, but they decide whether a quality gain is worth it:
 - **Cost per correct answer**: the honest way to compare a cheap pipeline with an expensive,
   slightly better one.
 
+### Evals in CI, dashboards and prompt versions (Sentinel, Phase 8)
+
+**Evals in CI** (`.github/workflows/evals.yml`). Unit tests run on every pull request with fake
+models; real-model evals cost money and minutes, so they run **weekly and on demand**: index
+NVIDIA's 10-K into a fresh Postgres, run `rag eval`, then `agent eval --min-goal 0.8`. The
+`--min-goal` flag is the **quality gate**: the job fails when fewer than 80% of agent questions
+meet their goal, and the output lands in the job summary. A fixed threshold is the simplest
+gate; comparing with the last run's baseline (fail on a drop of more than N points) is the
+better one once runs are stored (roadmap item 7).
+
+**Prompt versions** (`prompts.py`). The agent's system prompt is fetched from Langfuse's prompt
+management (the version labelled `production`, cached five minutes), with the code's text as
+the fallback. Each model call carries the prompt's name and version, and Langfuse links the
+generation to the prompt version, so a score can be filtered by the prompt that produced it.
+`sentinel prompts push` uploads the code's prompt as a new version. Only the agent's prompt is
+managed so far (gap G32).
+
+**Dashboards** (Langfuse, no code). With traces, scores and prompt versions in Langfuse, a
+custom dashboard answers the operational questions above. Widgets worth creating:
+
+| Widget | Data | Reads as |
+| --- | --- | --- |
+| Grounded, average and share below 1, per day | score `grounded` | answer quality, live (online evals) |
+| Tool errors per day | score `tool_errors` | data sources failing |
+| Cost and tokens per trace, by trace name | traces (`ask`, `research`, `job_brief`) | what each feature costs |
+| Latency p50 / p95, by trace name | traces | the slow tail, per feature |
+| Grounded by prompt version | score `grounded`, prompt metadata | did the new prompt help? |
+| Traces per user | traces | usage, and who to rate-limit |
+
 ---
 
 ## 9. LLM as judge
@@ -933,7 +962,8 @@ Built by hand first (to learn what the numbers mean), one small PR at a time:
 6. **Feedback and review**: a feedback endpoint (thumbs up/down as a Langfuse score) and an
    annotation queue for low scores; reviewed failures join the golden set.
 7. **Golden sets in Langfuse** as datasets, so runs are stored and compared in the UI; and an
-   eval gate that fails when a score drops below the last baseline.
+   eval gate that fails when a score drops below the last baseline. (A fixed gate is built:
+   the weekly `Evals` workflow fails below `--min-goal`, section 8.)
 
 ---
 

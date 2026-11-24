@@ -85,7 +85,7 @@ async def test_the_agent_sends_the_trimmed_view_and_the_thread_keeps_everything(
             def bind_tools(self, *a: Any, **k: Any) -> Recorder:
                 return self
 
-            async def ainvoke(self, messages: list[Any]) -> Any:
+            async def ainvoke(self, messages: list[Any], **kwargs: Any) -> Any:
                 sent.append(messages)
                 return await model.ainvoke(messages)
 
