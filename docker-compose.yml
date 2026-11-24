@@ -17,6 +17,7 @@ services:
       SENTINEL_DATABASE_URL: postgresql://sentinel:${SENTINEL_DB_PASSWORD}@db:5432/sentinel
       LANGFUSE_BASE_URL: http://langfuse-web:3000   # inside the network
       SENTINEL_LANGFUSE_UI_URL: http://localhost:3000  # for links printed to you
+      SENTINEL_REDIS_URL: redis://queue:6379/0
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
@@ -24,8 +25,42 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      queue:
+        condition: service_healthy
       langfuse-web:
         condition: service_started
+    restart: unless-stopped
+
+  # Autonomous mode: the worker runs queued research jobs and scheduled briefs (jobs.py).
+  worker:
+    build: .
+    command: ["sentinel", "worker"]
+    env_file: .env
+    environment:
+      SENTINEL_DATABASE_URL: postgresql://sentinel:${SENTINEL_DB_PASSWORD}@db:5432/sentinel
+      SENTINEL_REDIS_URL: redis://queue:6379/0
+      LANGFUSE_BASE_URL: http://langfuse-web:3000
+      SENTINEL_LANGFUSE_UI_URL: http://localhost:3000
+    volumes:
+      - ./.data:/app/.data
+    depends_on:
+      db:
+        condition: service_healthy
+      queue:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # The job queue: a Redis list (separate from Langfuse's own Redis below).
+  queue:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]   # jobs survive a Redis restart
+    volumes:
+      - sentinel_queue:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
     restart: unless-stopped
 
   # GAP G10: no backups or replicas for this database (docs/GAPS.md).
@@ -178,6 +213,7 @@ services:
 
 volumes:
   sentinel_db:
+  sentinel_queue:
   langfuse_postgres_data:
   langfuse_clickhouse_data:
   langfuse_clickhouse_logs:

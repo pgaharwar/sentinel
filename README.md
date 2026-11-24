@@ -66,6 +66,8 @@ All settings are environment variables (see [`.env.example`](.env.example)).
 | `SENTINEL_ALLOW_REQUEST_OVERRIDES` | `true` | Let API callers choose `tier` / `reasoning_effort` per request (must be `false` in prod) |
 | `SENTINEL_DATABASE_URL` | local Postgres | App database (pgvector) |
 | `SENTINEL_TRACING_ENABLED` | `true` | Send traces to Langfuse when its keys are set |
+| `SENTINEL_REDIS_URL` | `redis://localhost:6379/0` | The job queue for autonomous mode (Compose sets it to its `queue` service) |
+| `SENTINEL_WEBHOOK_SECRET` | (unset) | Shared secret for event triggers (`x-webhook-secret` header); unset disables them |
 | `SENTINEL_API_KEYS` | (empty) | JSON object of API key -> user id, e.g. `{"sk-abc": "pawan"}`. Set: every `/v1` route needs `Authorization: Bearer <key>`. Empty: authentication off and `x-user-id` is trusted (development only) |
 | `SENTINEL_ONLINE_EVAL_RATE` | `0` | Share of answers (0 to 1) the grounding judges score after the response, as a `grounded` score on the trace; two judge calls each. `1` judges every answer (fine at low traffic) |
 | `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | | Provider keys, read by the SDKs |
@@ -121,6 +123,26 @@ NVIDIA's and AMD's exposure to China export controls"), `POST /v1/research` or
 self-contained subtasks, fans them out with `Send` to subagents (the research agent, each with
 a fresh context) running in parallel, then writes one report from their findings, keeping their
 sources. More model calls than `/v1/ask`, with no shared budget yet (gap G24).
+
+**Autonomous mode (worker, queue, schedules, triggers).** Research can run with nobody waiting
+(`jobs.py`). `POST /v1/jobs` records a queued report and pushes a job onto a Redis list; the
+`worker` container (`sentinel worker`) takes jobs off it one at a time, runs them through the
+research graph, applies the same advice guardrail, and stores the report (`GET /v1/reports`).
+Once a minute the worker also enqueues a brief of the user's watchlist (from the profile) for
+every due schedule (`POST /v1/schedules {"every_hours": 24}`). An event trigger
+(`POST /v1/triggers/filing {"ticker": "NVDA"}`, from another system with the webhook secret)
+queues a brief for everyone following that ticker.
+
+```bash
+make up                      # now also starts the worker and its Redis queue
+curl -s localhost:8000/v1/jobs -H 'content-type: application/json' -H 'x-user-id: pawan' \
+  -d '{"question": "Compare NVIDIA and AMD gross margins"}'
+make reports U=pawan         # queued -> running -> done
+make worker-logs
+```
+
+Known shortcuts: a crashed worker loses its current job and nothing is retried (G28), one job
+at a time (G29), connections aren't pooled (G27), triggers scan every profile (G30).
 
 **Evaluate the agent:** run 17 golden questions through the agent, each with the tools a good
 run must call (and, where it matters, the company or period it must ask for), and report per
@@ -255,6 +277,10 @@ make rag-calibrate
 | POST | `/v1/ask` | Answer a question: `{question, session_id?, tier?, reasoning_effort?}`; the response includes `session_id` |
 | POST | `/v1/ask/stream` | Same, streamed as Server-Sent Events (see below) |
 | POST | `/v1/research` | Research mode: a supervisor splits the question, subagents research the parts in parallel, it writes the report: `{report, findings[], usage, latency_ms, trace_id}` |
+| POST | `/v1/jobs` | Research a question in the background: `{question}` → `202 {id, status}` |
+| GET | `/v1/reports`, `/v1/reports/{id}` | Your background reports: queued, running, done (with the report) or failed |
+| POST / GET / DELETE | `/v1/schedules` | A brief of your watchlist every `every_hours` hours |
+| POST | `/v1/triggers/filing` | Event trigger (`x-webhook-secret`): `{ticker}` → a brief for everyone following it |
 | GET | `/v1/profile` | What Sentinel remembers about you: `{watchlist, preferences}` |
 | DELETE | `/v1/profile` | Forget all of it |
 
