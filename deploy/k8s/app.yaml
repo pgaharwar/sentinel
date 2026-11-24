@@ -1,0 +1,52 @@
+# The API: two replicas behind a Service. Readiness checks the database and keys
+# (/health/ready), so a pod only gets traffic once it can answer; liveness is the cheap /health.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sentinel-app
+  labels: {app: sentinel, component: api}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: sentinel, component: api}
+  strategy:
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}   # rolling deploys without downtime
+  template:
+    metadata:
+      labels: {app: sentinel, component: api}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001        # the image's "sentinel" user
+      containers:
+        - name: app
+          image: sentinel
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - configMapRef: {name: sentinel-config}
+            - secretRef: {name: sentinel-secrets}
+          readinessProbe:
+            httpGet: {path: /health/ready, port: 8000}
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: {path: /health, port: 8000}
+            periodSeconds: 15
+            failureThreshold: 3
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false   # pipeline output goes to /app/.data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sentinel-app
+spec:
+  selector: {app: sentinel, component: api}
+  ports:
+    - port: 80
+      targetPort: 8000

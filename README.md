@@ -163,6 +163,21 @@ companies or years, or run long go to the strong tier (`routing.py`); the respon
 shows the choice. `search_filings` reuses its passages for the same question within an hour,
 which saves the reranker's calls (per process: gap G12).
 
+**Deployment.** Every push to `main` publishes the image to GitHub's registry
+(`ghcr.io/pgaharwar/sentinel:<sha>` and `:latest`, `.github/workflows/release.yml`).
+`deploy/k8s` has Kubernetes manifests (Kustomize): the API (two replicas, rolling updates,
+readiness on `/health/ready`, liveness on `/health`, non-root) behind a Service, and the worker
+(graceful shutdown lets the current job finish). Postgres with pgvector, Redis and Langfuse are
+expected as managed services:
+
+```bash
+kubectl create namespace sentinel
+kubectl -n sentinel create secret generic sentinel-secrets --from-env-file=prod.env
+kubectl apply -k deploy/k8s
+```
+
+Applying new images to a cluster isn't automated yet (gap G13).
+
 **MCP.** Sentinel is an MCP server: `sentinel mcp` serves its research tools (quote, profile,
 financials, filings list, filings search) and `ask` (the whole agent) over stdio, so Claude
 Desktop or any MCP client can use them:

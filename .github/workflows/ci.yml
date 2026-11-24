@@ -43,10 +43,11 @@ jobs:
       - run: uv run pytest
 
   docker:
-    name: image builds, compose file valid
+    name: image builds, compose and Kubernetes files valid
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - run: python3 scripts/init_env.py
       - run: docker compose config --quiet
+      - run: kubectl kustomize deploy/k8s > /dev/null   # the Kubernetes manifests render
       - run: docker build -t sentinel:ci .
