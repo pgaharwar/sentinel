@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from redis.asyncio import Redis
 
 from sentinel import jobs
+from sentinel.api.routes import enforce_rate_limit
 from sentinel.api.schemas import (
     JobRequest,
     JobResponse,
@@ -60,8 +61,16 @@ QueueDep = Annotated[Redis, Depends(queue)]
 
 
 @router.post("/v1/jobs", response_model=JobResponse, status_code=202)
-async def submit_job(body: JobRequest, user: UserDep, conn: DbDep, redis: QueueDep) -> JobResponse:
+async def submit_job(
+    body: JobRequest,
+    request: Request,
+    settings: SettingsDep,
+    user: UserDep,
+    conn: DbDep,
+    redis: QueueDep,
+) -> JobResponse:
     """Research a question in the background; the report appears under /v1/reports."""
+    await enforce_rate_limit(request, settings, user)
     question, _ = mask_pii(body.question)
     job = await jobs.enqueue(redis, conn, jobs.Job(user, "research", question))
     return JobResponse(id=job.id, status="queued")
