@@ -105,6 +105,8 @@ class Settings(BaseSettings):
     # Where *you* open Langfuse. Inside Docker the SDK talks to http://langfuse-web:3000, so
     # printed trace links are rewritten to this address.
     langfuse_ui_url: str | None = None
+    # API key -> user id, as JSON: {"sk-...": "pawan"}. Empty: authentication off (auth.py).
+    api_keys: dict[str, str] = Field(default_factory=dict)
     # Lets API callers pick the tier / reasoning effort per request (handy while tuning).
     allow_request_overrides: bool = True
     # Share of /v1/ask answers the grounding judges score after the response (0 = off; it costs

@@ -35,6 +35,9 @@ class AskResponse(BaseModel):
     tools_used: list[str] = Field(default_factory=list, description="Tools called, in order")
     latency_ms: float
     session_id: str = Field(description="Pass it back to continue this conversation")
+    guardrails: list[str] = Field(
+        default_factory=list, description='Checks that fired: "pii:EMAIL" (masked), "advice"'
+    )
     trace_id: str | None = None
 
 
@@ -65,4 +68,5 @@ class ResearchResponse(BaseModel):
     findings: list[Finding]
     usage: Usage
     latency_ms: float
+    guardrails: list[str] = Field(default_factory=list)
     trace_id: str | None = None

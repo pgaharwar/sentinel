@@ -118,6 +118,8 @@ src/sentinel/
   models.py          chat model factory, effort validation, fake model
   observability.py   Langfuse tracing, run config, logging
   db.py              Postgres access
+  auth.py            authentication: API key -> user id
+  guardrails.py      PII masking on the way in, advice check on the way out
   memory.py          memory in Postgres: checkpointer (thread = user + session) and store
   profile.py         long-term memory: the per-user profile (watchlist, preferences)
   data/              data sources: http.py (retries, cache), edgar.py, finnhub.py, companies.py
