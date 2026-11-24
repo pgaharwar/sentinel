@@ -23,11 +23,13 @@ from langgraph.graph import START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 from langgraph.runtime import Runtime
+from langgraph.store.base import BaseStore
 
 from sentinel.config import get_settings
 from sentinel.graphs.context import trim_history
 from sentinel.graphs.state import AskState, RunContext
 from sentinel.models import get_chat_model
+from sentinel.profile import format_for_prompt, load_profile
 from sentinel.tools import TOOLS
 
 SYSTEM_PROMPT = """You are Sentinel, a financial research assistant for an individual investor. \
@@ -54,6 +56,8 @@ cite the source: the SEC filing link for reported results, Finnhub for prices.
 <last_trade_at> (Finnhub)". Don't add caveats about delays or say whether the market is open: \
 you don't know the current time, only the date.
 - If a ticker can't be found, say so; don't guess another company.
+- When the user asks you to remember or forget a ticker to follow or a standing preference, \
+call update_profile. Only what the user asks; never market data.
 - Be clear and concise. Do not give personalised investment advice or buy/sell \
 recommendations; explain the facts and trade-offs instead."""
 
@@ -97,6 +101,7 @@ async def agent(state: AskState, runtime: Runtime[RunContext]) -> dict[str, Any]
     prompt = SYSTEM_PROMPT.format(
         today=date.today().isoformat(), coverage=", ".join(settings.coverage)
     )
+    prompt += format_for_prompt(await load_profile(runtime.store, ctx.user_id))
 
     # Tools stay bound on the last round too: providers reject a history that contains tool
     # calls when no tools are defined. tool_choice "none" stops new calls instead.
@@ -116,12 +121,14 @@ async def agent(state: AskState, runtime: Runtime[RunContext]) -> dict[str, Any]
 
 def build_ask_graph(
     checkpointer: BaseCheckpointSaver[Any] | None = None,
+    store: BaseStore | None = None,
 ) -> CompiledStateGraph[AskState, RunContext, AskState, AskState]:
-    """The agent graph. With a checkpointer, each thread id keeps its conversation (memory.py)."""
+    """The agent graph. With a checkpointer, each thread id keeps its conversation; with a
+    store, each user keeps a profile across conversations (memory.py, profile.py)."""
     builder = StateGraph(AskState, context_schema=RunContext)
     builder.add_node("agent", agent)
     builder.add_node("tools", ToolNode(TOOLS))
     builder.add_edge(START, "agent")
     builder.add_conditional_edges("agent", tools_condition)  # -> "tools" or END
     builder.add_edge("tools", "agent")
-    return builder.compile(name="ask", checkpointer=checkpointer)
+    return builder.compile(name="ask", checkpointer=checkpointer, store=store)

@@ -106,6 +106,7 @@ results, and answers with the period and source of every figure. For what a fili
 | `get_financials` | Revenue, gross profit, operating and net income, EPS, R&D, operating cash flow, capex; annual or quarterly | SEC XBRL company facts (cached 6 h) |
 | `list_sec_filings` | Recent 10-K / 10-Q / 8-K with links | SEC submissions (cached 30 min) |
 | `search_filings` | The 5 passages of stored 10-K / 10-Q text that best answer a question, each with its source and link | The RAG pipeline below (Postgres: search, then rerank) |
+| `update_profile` | Remembers or forgets, across conversations, tickers to follow and standing preferences, when the user asks | Your profile (Postgres store; see Conversations) |
 
 Tickers are cleaned up (`nvda`, `$NVDA`, `brk-b`) and SEC tools find the company's CIK in the
 SEC's ticker file (cached for a day). A tool that fails (source down, missing key, unknown
@@ -245,6 +246,8 @@ make rag-calibrate
 | GET | `/health/ready` | Database reachable, model keys present, tracing on/off |
 | POST | `/v1/ask` | Answer a question: `{question, session_id?, tier?, reasoning_effort?}`; the response includes `session_id` |
 | POST | `/v1/ask/stream` | Same, streamed as Server-Sent Events (see below) |
+| GET | `/v1/profile` | What Sentinel remembers about you: `{watchlist, preferences}` |
+| DELETE | `/v1/profile` | Forget all of it |
 
 `usage` counts the tokens of **every** model call in the run: each agent step and the calls
 tools make (the reranker inside `search_filings`), so it should match the trace in Langfuse.
@@ -257,7 +260,12 @@ Omit it to start a new one. Conversations are saved in Postgres (a LangGraph che
 `memory.py`), so they survive restarts; a session belongs to the `x-user-id` that started it.
 If the database is down at startup, the app runs without memory and logs a warning. Long
 conversations are trimmed for the model, not in storage: it sees the current turn plus as many
-earlier whole turns as fit in `SENTINEL_HISTORY_TOKEN_BUDGET`. The
+earlier whole turns as fit in `SENTINEL_HISTORY_TOKEN_BUDGET`.
+
+**Profile (long-term memory).** Ask "follow NVIDIA and AMD for me" or "always give figures in
+billions" and the agent saves it to your profile (`update_profile`), which it reads into every
+later conversation. `GET /v1/profile` shows it, `DELETE /v1/profile` forgets it. Only what you
+ask it to remember goes in; market data never does. The
 concepts and choices (context windows, checkpointers, trimming, long-term stores, frameworks)
 are in [`docs/MEMORY.md`](docs/MEMORY.md).
 
