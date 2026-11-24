@@ -1042,6 +1042,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("config", help="print the effective model and tracing configuration")
     sub.add_parser("worker", help="run the autonomous-mode worker (jobs, schedules)")
+    sub.add_parser("mcp", help="run Sentinel as an MCP server on stdio (for MCP clients)")
     prompts_cmd = sub.add_parser("prompts", help="prompt versioning in Langfuse")
     prompts_steps = prompts_cmd.add_subparsers(dest="step", required=True)
     prompts_steps.add_parser("push", help="upload the code's prompts as new production versions")
@@ -1167,6 +1168,11 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_agent_eval(args.golden, args.min_goal))
     if args.command == "prompts" and args.step == "push":
         return _prompts_push()
+    if args.command == "mcp":
+        from sentinel.mcp import build_server
+
+        build_server().run("stdio")  # blocks; the MCP client talks over stdin/stdout
+        return 0
     if args.command == "worker":
         return asyncio.run(_worker())
     if args.command == "research":

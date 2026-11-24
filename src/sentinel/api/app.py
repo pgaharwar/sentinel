@@ -18,6 +18,7 @@ from sentinel.api.routes import router
 from sentinel.config import get_settings
 from sentinel.graphs.ask import build_ask_graph
 from sentinel.graphs.research import build_research_graph
+from sentinel.mcp import load_external_tools
 from sentinel.memory import open_memory
 from sentinel.models import check_model_config
 from sentinel.observability import configure_logging, flush_traces, log, tracing_configured
@@ -32,7 +33,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         raise RuntimeError("SENTINEL_ENV=prod needs tracing: set LANGFUSE_PUBLIC_KEY/SECRET_KEY")
     async with open_memory(settings) as memory:
         app.state.store = memory.store  # the profile routes read and delete through it
-        app.state.ask_graph = build_ask_graph(memory.checkpointer, memory.store)
+        external = await load_external_tools(settings)  # tools from MCP servers, if configured
+        app.state.ask_graph = build_ask_graph(memory.checkpointer, memory.store, external)
         app.state.research_graph = build_research_graph()
         if memory.checkpointer is not None:  # the database is up
             await jobs.ensure_schema(settings)

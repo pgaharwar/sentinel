@@ -124,6 +124,7 @@ src/sentinel/
   guardrails.py      PII masking on the way in, advice check on the way out
   memory.py          memory in Postgres: checkpointer (thread = user + session) and store
   profile.py         long-term memory: the per-user profile (watchlist, preferences)
+  mcp.py             MCP: Sentinel's tools as a server; configured servers' tools for the agent
   prompts.py         prompt versioning: Langfuse production version, code as fallback
   jobs.py            autonomous mode: Redis job queue, worker, schedules, triggers, reports
   data/              data sources: http.py (retries, cache), edgar.py, finnhub.py, companies.py
@@ -138,7 +139,7 @@ src/sentinel/
                      agent's trajectories; online_eval.py scores live
                      answers on their traces; golden/ question sets)
   api/               FastAPI app, routes (jobs.py: autonomous-mode routes), schemas
-  cli.py             `sentinel config`, `sentinel smoke`, `sentinel rag ...`
+  cli.py             `sentinel config | smoke | rag ... | agent eval | research | worker | mcp`
 tests/               pytest suite (fake and scripted models, mocked HTTP; fakes.py, fixtures/)
 scripts/             developer scripts (init_env.py)
 ```

@@ -68,6 +68,7 @@ All settings are environment variables (see [`.env.example`](.env.example)).
 | `SENTINEL_TRACING_ENABLED` | `true` | Send traces to Langfuse when its keys are set |
 | `SENTINEL_REDIS_URL` | `redis://localhost:6379/0` | The job queue for autonomous mode (Compose sets it to its `queue` service) |
 | `SENTINEL_WEBHOOK_SECRET` | (unset) | Shared secret for event triggers (`x-webhook-secret` header); unset disables them |
+| `SENTINEL_MCP_SERVERS` | (empty) | MCP servers whose tools the agent gets, as JSON: `{"fetch": {"transport": "stdio", "command": "uvx", "args": ["mcp-server-fetch"]}}` |
 | `SENTINEL_API_KEYS` | (empty) | JSON object of API key -> user id, e.g. `{"sk-abc": "pawan"}`. Set: every `/v1` route needs `Authorization: Bearer <key>`. Empty: authentication off and `x-user-id` is trusted (development only) |
 | `SENTINEL_ONLINE_EVAL_RATE` | `0` | Share of answers (0 to 1) the grounding judges score after the response, as a `grounded` score on the trace; two judge calls each. `1` judges every answer (fine at low traffic) |
 | `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | | Provider keys, read by the SDKs |
@@ -152,6 +153,19 @@ conversation memory, and the stream doesn't report them yet (G31).
 
 Known shortcuts: a crashed worker loses its current job and nothing is retried (G28), one job
 at a time (G29), connections aren't pooled (G27), triggers scan every profile (G30).
+
+**MCP.** Sentinel is an MCP server: `sentinel mcp` serves its research tools (quote, profile,
+financials, filings list, filings search) and `ask` (the whole agent) over stdio, so Claude
+Desktop or any MCP client can use them:
+
+```json
+{"mcpServers": {"sentinel": {"command": "uv",
+  "args": ["--directory", "/path/to/sentinel", "run", "sentinel", "mcp"]}}}
+```
+
+It's also an MCP client: servers listed in `SENTINEL_MCP_SERVERS` are started at app startup
+and their tools are added to the agent's (`mcp.py`). A server that fails is skipped with a
+warning; there's no allow-list or timeout for their tools yet (gap G33).
 
 **Evals in CI and prompt versions.** The `Evals` GitHub workflow (weekly, or run it from the
 Actions tab) indexes NVIDIA's 10-K and runs the retrieval and agent evals with real models; it

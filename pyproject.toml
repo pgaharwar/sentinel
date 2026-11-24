@@ -23,6 +23,8 @@ dependencies = [
     "lxml>=6,<7",
     "langgraph-checkpoint-postgres>=3.2,<4",
     "redis>=5,<9",
+    "mcp>=1.24,<2",
+    "langchain-mcp-adapters>=0.3,<0.4",
 ]
 
 [project.scripts]
