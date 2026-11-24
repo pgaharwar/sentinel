@@ -19,11 +19,13 @@ from typing import Any, Literal
 
 import psycopg
 from langchain_core.tools import BaseTool, tool
+from langgraph.runtime import get_runtime
 
 from sentinel.config import get_settings
 from sentinel.data import edgar, finnhub
 from sentinel.data.companies import Company, normalize_ticker
 from sentinel.data.http import DataSourceError
+from sentinel.profile import apply_update, load_profile, save_profile
 from sentinel.rag import store
 from sentinel.rag.generate import source_label
 from sentinel.rag.retrieve import retrieve
@@ -148,10 +150,45 @@ async def search_filings(
     return await _run("search_filings", fetch)
 
 
+@tool(parse_docstring=True)
+async def update_profile(
+    watchlist_add: list[str] | None = None,
+    watchlist_remove: list[str] | None = None,
+    preferences_add: list[str] | None = None,
+    preferences_remove: list[str] | None = None,
+) -> str:
+    """Remember or forget, across conversations, what the user explicitly asks you to.
+
+    Args:
+        watchlist_add: Tickers the user wants to follow, e.g. ["NVDA"].
+        watchlist_remove: Tickers to stop following.
+        preferences_add: Standing preferences in the user's words, e.g. ["figures in billions"].
+        preferences_remove: Preferences to forget, as stored.
+    """
+
+    async def fetch() -> Any:
+        runtime = get_runtime()
+        if runtime.store is None:
+            raise DataSourceError("long-term memory isn't available right now")
+        user_id = runtime.context.user_id if runtime.context else "anonymous"
+        profile = apply_update(
+            await load_profile(runtime.store, user_id),
+            watchlist_add,
+            watchlist_remove,
+            preferences_add,
+            preferences_remove,
+        )
+        await save_profile(runtime.store, user_id, profile)
+        return {"saved": True, "watchlist": profile.watchlist, "preferences": profile.preferences}
+
+    return await _run("update_profile", fetch)
+
+
 TOOLS: list[BaseTool] = [
     get_stock_quote,
     get_company_profile,
     get_financials,
     list_sec_filings,
     search_filings,
+    update_profile,
 ]

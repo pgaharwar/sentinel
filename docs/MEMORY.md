@@ -85,7 +85,7 @@ facts that change, and deleting what the user asks to forget.
 | Conversation memory: Postgres checkpointer, thread = user + session, `session_id` in the API | built (PR #58) |
 | Runs without memory when the database is down at startup | built |
 | Trimming the model's view of the history to a token budget (`graphs/context.py`) | built (PR #61) |
-| Long-term store (user facts and preferences across sessions) | planned |
+| Long-term profile: watchlist and preferences, written by the `update_profile` tool, read into every system prompt (`profile.py`) | built (PR #62) |
 | Summarizing old turns | planned, only if trimming loses too much |
 | Retention: deleting old conversations, per-user delete | gap G21 |
 | Multi-turn eval cases | planned |
@@ -109,7 +109,7 @@ ceiling, not a target: quality, cost and latency all get worse well before it's 
 
 | Part | Tokens | Note |
 | --- | --- | --- |
-| System prompt and tool definitions (5 tools) | ~1,000 | fixed, sent on every call: a price question costs about 2,000 tokens over its two model calls |
+| System prompt and tool definitions (6 tools) | ~1,000 | fixed, sent on every call: a price question costs about 2,000 tokens over its two model calls |
 | One `search_filings` result | a few thousand | five passages (the 15,000 to 20,000 tokens of a filings question are mostly the reranker's calls) |
 | A `get_financials` or quote result | a few hundred | JSON |
 | Question and answer | ~50 to 400 | |
@@ -269,9 +269,22 @@ superseded), or let the model reconcile on write. A financial assistant also has
 *user* memory apart from *market* facts: market data should come from tools every time, never
 from memory, or the agent will repeat last month's price as today's.
 
-**What Sentinel plans:** a Postgres store for a small, explicit per-user profile (watchlist,
-preferred units and period style), written when the user states it and loaded into the system
-prompt. Automatic extraction only if evals show explicit memory isn't enough.
+**What Sentinel does** (`profile.py`, PR #62): one small profile document per user in an
+`AsyncPostgresStore` (namespace `("profile", user_id)`, opened with the checkpointer on the same
+connection pool):
+
+| Decision | Choice | Why |
+| --- | --- | --- |
+| What to remember | only what the user explicitly asks: tickers to follow, standing preferences | precise; nothing is stored behind the user's back |
+| When to write | in the hot path: the agent calls `update_profile` | visible in the trace and the answer ("NVDA is on your watchlist") |
+| How to update | add and remove lists; tickers upper-cased, duplicates ignored, removals win, capped at 30 tickers and 20 preferences | small and predictable; the newest kept when over the cap |
+| How to read | the whole profile goes into the system prompt on every turn | it's tiny, so no search is needed |
+| Scope | per user | the namespace starts with the user id |
+
+Users can see and erase it (`GET` / `DELETE /v1/profile`). The watchlist is also what
+autonomous briefs will use (Phase 7). Two shortcuts are known gaps: preferences are user text
+replayed into every prompt without review (G23), and there's no vector index, which a profile
+this small doesn't need. Automatic extraction only if evals show explicit memory isn't enough.
 
 ---
 
@@ -517,8 +530,9 @@ results are exactly the bulky, old-turn content that pattern targets.
    whole turns, newest first, within `SENTINEL_HISTORY_TOKEN_BUDGET`; the saved history stays
    complete. To measure: tokens per call over a long conversation should level off.
 3. **Multi-turn eval cases**: follow-up questions in the agent eval ("And AMD's?").
-4. **Long-term store**: a small explicit per-user profile (watchlist, preferences) in
-   Postgres, loaded into the system prompt.
+4. ~~**Long-term store**~~ (built, PR #62): an explicit per-user profile (watchlist,
+   preferences) in a Postgres store, written by `update_profile`, read into every system
+   prompt; `GET` / `DELETE /v1/profile`.
 5. **Retention** (gap G21): delete threads idle for N days, and a per-user delete with
    authentication (Phase 6).
 6. **Summarization or offloading** of old tool results, only if trimming loses too much on the

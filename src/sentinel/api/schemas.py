@@ -46,3 +46,8 @@ class Health(BaseModel):
 class Readiness(BaseModel):
     status: str
     checks: dict[str, str]
+
+
+class ProfileResponse(BaseModel):
+    watchlist: list[str] = Field(description="Tickers you asked Sentinel to follow")
+    preferences: list[str] = Field(description="Standing preferences you asked it to remember")

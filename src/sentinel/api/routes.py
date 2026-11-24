@@ -16,9 +16,17 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from langchain_core.callbacks import UsageMetadataCallbackHandler
 from langchain_core.messages import HumanMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
+from langgraph.store.base import BaseStore
 
 from sentinel import __version__
-from sentinel.api.schemas import AskRequest, AskResponse, Health, Readiness, Usage
+from sentinel.api.schemas import (
+    AskRequest,
+    AskResponse,
+    Health,
+    ProfileResponse,
+    Readiness,
+    Usage,
+)
 from sentinel.config import Settings, Tier, get_settings
 from sentinel.db import check_database
 from sentinel.graphs import online_eval
@@ -39,6 +47,7 @@ from sentinel.observability import (
     trace_id_of,
     tracing_configured,
 )
+from sentinel.profile import delete_profile, load_profile
 
 log = logging.getLogger("sentinel.api")
 router = APIRouter()
@@ -76,7 +85,7 @@ def prepare_run(body: AskRequest, request: Request, settings: SettingsDep) -> Ru
     if (body.tier or body.reasoning_effort) and not settings.allow_request_overrides:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "per-request model overrides are disabled")
     # GAP G6: no authentication or rate limits; the header is trusted as sent (Phase 6).
-    user_id = request.headers.get("x-user-id", "anonymous")[:128]
+    user_id = user_of(request)
     ctx = RunContext(
         user_id=user_id, tier=body.tier or Tier.FAST, reasoning_effort=body.reasoning_effort
     )
@@ -260,3 +269,31 @@ async def ask_stream(
             "trace_id": run.trace_id(),
         },
     )
+
+
+# --- the long-term profile: what the agent remembers about a user (profile.py) ---------------
+
+
+def user_of(request: Request) -> str:
+    # The user is whoever the header says, until authentication (gap G6, Phase 6).
+    return request.headers.get("x-user-id", "anonymous")[:128]
+
+
+def store_of(request: Request) -> BaseStore:
+    store: BaseStore | None = request.app.state.store
+    if store is None:
+        raise HTTPException(status_code=503, detail="long-term memory isn't available")
+    return store
+
+
+@router.get("/v1/profile", response_model=ProfileResponse, tags=["profile"])
+async def get_profile(request: Request) -> ProfileResponse:
+    """What the agent remembers about you across conversations."""
+    profile = await load_profile(store_of(request), user_of(request))
+    return ProfileResponse(watchlist=profile.watchlist, preferences=profile.preferences)
+
+
+@router.delete("/v1/profile", status_code=204, tags=["profile"])
+async def forget_profile(request: Request) -> None:
+    """Forget everything the agent remembers about you."""
+    await delete_profile(store_of(request), user_of(request))

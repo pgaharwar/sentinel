@@ -13,7 +13,7 @@ from sentinel.api.app import create_app
 from sentinel.config import Settings, get_settings
 from sentinel.graphs.ask import build_ask_graph
 from sentinel.graphs.state import RunContext
-from sentinel.memory import new_session_id, open_checkpointer, thread_id
+from sentinel.memory import new_session_id, open_memory, thread_id
 from sentinel.observability import run_config
 from test_rag_store import database_url, needs_db
 
@@ -87,9 +87,9 @@ def test_the_stream_reports_its_session(client_with_memory: TestClient) -> None:
 
 async def test_no_database_means_no_memory(caplog: pytest.LogCaptureFixture) -> None:
     settings = Settings(_env_file=None, database_url="postgresql://x@127.0.0.1:1/none")  # type: ignore[call-arg]
-    async with open_checkpointer(settings) as checkpointer:
-        assert checkpointer is None
-    assert "conversation memory off" in caplog.text
+    async with open_memory(settings) as memory:
+        assert memory.checkpointer is None and memory.store is None
+    assert "memory off" in caplog.text
 
 
 @needs_db
@@ -97,16 +97,31 @@ async def test_postgres_keeps_a_conversation_across_restarts() -> None:
     settings = Settings(_env_file=None, database_url=database_url())  # type: ignore[call-arg]
     thread = f"test:{new_session_id()}"
     for question in ("first", "second"):  # a new checkpointer each time, like an app restart
-        async with open_checkpointer(settings) as checkpointer:
-            assert checkpointer is not None
-            graph = build_ask_graph(checkpointer)
+        async with open_memory(settings) as memory:
+            assert memory.checkpointer is not None
+            graph = build_ask_graph(memory.checkpointer)
             await graph.ainvoke(
                 {"messages": [HumanMessage(question)]},
                 config=config_for(thread),
                 context=RunContext(),
             )
-    async with open_checkpointer(settings) as checkpointer:
-        assert checkpointer is not None
-        state = await build_ask_graph(checkpointer).aget_state(config_for(thread))
+    async with open_memory(settings) as memory:
+        assert memory.checkpointer is not None
+        state = await build_ask_graph(memory.checkpointer).aget_state(config_for(thread))
         assert [m.text for m in state.values["messages"]][::2] == ["first", "second"]
-        await checkpointer.adelete_thread(thread)
+        await memory.checkpointer.adelete_thread(thread)
+
+
+@needs_db
+async def test_postgres_keeps_the_profile_store() -> None:
+    from sentinel.profile import Profile, delete_profile, load_profile, save_profile
+
+    settings = Settings(_env_file=None, database_url=database_url())  # type: ignore[call-arg]
+    user = f"test-{new_session_id()}"
+    async with open_memory(settings) as memory:
+        assert memory.store is not None
+        await save_profile(memory.store, user, Profile(["NVDA"], ["in billions"]))
+    async with open_memory(settings) as memory:  # a restart
+        assert memory.store is not None
+        assert await load_profile(memory.store, user) == Profile(["NVDA"], ["in billions"])
+        await delete_profile(memory.store, user)

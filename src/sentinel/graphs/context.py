@@ -37,6 +37,7 @@ def split_turns(messages: list[AnyMessage]) -> list[list[AnyMessage]]:
     return turns
 
 
+# GAP G22: whole turns drop early user instructions along with old tool results.
 def trim_history(messages: list[AnyMessage], budget: int) -> list[AnyMessage]:
     """The current turn, plus as many earlier whole turns as fit in `budget` tokens."""
     *earlier, current = split_turns(messages) or [[]]
