@@ -1,0 +1,33 @@
+# The autonomous-mode worker: takes jobs off the Redis queue and runs scheduled briefs.
+# One replica: the scheduler tick lives in the worker, and two would both enqueue the same
+# due briefs only if they raced past the same UPDATE (they can't: it claims rows atomically),
+# but job throughput is the reason to add more (gap G29).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sentinel-worker
+  labels: {app: sentinel, component: worker}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: sentinel, component: worker}
+  template:
+    metadata:
+      labels: {app: sentinel, component: worker}
+    spec:
+      terminationGracePeriodSeconds: 300   # SIGTERM lets the current job finish
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: worker
+          image: sentinel
+          command: ["sentinel", "worker"]
+          envFrom:
+            - configMapRef: {name: sentinel-config}
+            - secretRef: {name: sentinel-secrets}
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false

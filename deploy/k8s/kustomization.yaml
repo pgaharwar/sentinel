@@ -1,0 +1,16 @@
+# Sentinel on Kubernetes: the API and the worker. Postgres (with pgvector), Redis and Langfuse
+# are expected as managed services; their addresses go in the ConfigMap / Secret.
+#   kubectl create namespace sentinel
+#   kubectl -n sentinel create secret generic sentinel-secrets --from-env-file=prod.env
+#   kubectl apply -k deploy/k8s
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: sentinel
+resources:
+  - configmap.yaml
+  - app.yaml
+  - worker.yaml
+images:
+  - name: sentinel
+    newName: ghcr.io/pgaharwar/sentinel
+    newTag: latest   # CD publishes :latest and :<commit sha>; pin a sha for real deploys

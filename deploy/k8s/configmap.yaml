@@ -1,0 +1,13 @@
+# Settings that aren't secret. Secrets (API keys, the database URL with its password,
+# SENTINEL_API_KEYS, LANGFUSE_* keys) go in the "sentinel-secrets" Secret, never here.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sentinel-config
+data:
+  SENTINEL_ENV: prod
+  SENTINEL_LOG_LEVEL: INFO
+  SENTINEL_REDIS_URL: redis://redis.sentinel.svc.cluster.local:6379/0
+  SENTINEL_RATE_LIMIT_PER_MINUTE: "30"
+  SENTINEL_ROUTING: "off"
+  SENTINEL_ONLINE_EVAL_RATE: "0.05"
