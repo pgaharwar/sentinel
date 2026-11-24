@@ -109,6 +109,7 @@ results, and answers with the period and source of every figure. For what a fili
 | `get_financials` | Revenue, gross profit, operating and net income, EPS, R&D, operating cash flow, capex; annual or quarterly | SEC XBRL company facts (cached 6 h) |
 | `list_sec_filings` | Recent 10-K / 10-Q / 8-K with links | SEC submissions (cached 30 min) |
 | `search_filings` | The 5 passages of stored 10-K / 10-Q text that best answer a question, each with its source and link | The RAG pipeline below (Postgres: search, then rerank) |
+| `schedule_brief` | Sets up a recurring brief of your watchlist, **after you approve it** (human in the loop) | Schedules (Postgres; the worker runs them) |
 | `update_profile` | Remembers or forgets, across conversations, tickers to follow and standing preferences, when the user asks | Your profile (Postgres store; see Conversations) |
 
 Tickers are cleaned up (`nvda`, `$NVDA`, `brk-b`) and SEC tools find the company's CIK in the
@@ -140,6 +141,14 @@ curl -s localhost:8000/v1/jobs -H 'content-type: application/json' -H 'x-user-id
 make reports U=pawan         # queued -> running -> done
 make worker-logs
 ```
+
+**Human approval.** Ask "brief my watchlist every morning" and the agent calls `schedule_brief`,
+which pauses the run with LangGraph's `interrupt()`: the response has `pending_approval`
+(`{"action": "schedule_brief", "every_hours": 24, "question": "Create a brief ...?"}`) and the
+paused run is saved by the checkpointer. `POST /v1/ask/resume {"session_id": ..., "approved":
+true}` continues it from the same point (`Command(resume=...)`); `false` cancels. Nothing is
+created before the decision, and only the session's own user can resume it. Approvals need
+conversation memory, and the stream doesn't report them yet (G31).
 
 Known shortcuts: a crashed worker loses its current job and nothing is retried (G28), one job
 at a time (G29), connections aren't pooled (G27), triggers scan every profile (G30).
@@ -276,6 +285,7 @@ make rag-calibrate
 | GET | `/health/ready` | Database reachable, model keys present, tracing on/off |
 | POST | `/v1/ask` | Answer a question: `{question, session_id?, tier?, reasoning_effort?}`; the response includes `session_id` |
 | POST | `/v1/ask/stream` | Same, streamed as Server-Sent Events (see below) |
+| POST | `/v1/ask/resume` | Answer a pending approval: `{session_id, approved}` → the run continues |
 | POST | `/v1/research` | Research mode: a supervisor splits the question, subagents research the parts in parallel, it writes the report: `{report, findings[], usage, latency_ms, trace_id}` |
 | POST | `/v1/jobs` | Research a question in the background: `{question}` → `202 {id, status}` |
 | GET | `/v1/reports`, `/v1/reports/{id}` | Your background reports: queued, running, done (with the report) or failed |

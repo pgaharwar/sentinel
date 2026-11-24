@@ -58,6 +58,7 @@ you don't know the current time, only the date.
 - If a ticker can't be found, say so; don't guess another company.
 - When the user asks you to remember or forget a ticker to follow or a standing preference, \
 call update_profile. Only what the user asks; never market data.
+- When the user asks for regular briefs, call schedule_brief; the user approves it first.
 - Be clear and concise. Do not give personalised investment advice or buy/sell \
 recommendations; explain the facts and trade-offs instead."""
 

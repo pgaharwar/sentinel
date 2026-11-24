@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -39,6 +40,10 @@ class AskResponse(BaseModel):
     session_id: str = Field(description="Pass it back to continue this conversation")
     guardrails: list[str] = Field(
         default_factory=list, description='Checks that fired: "pii:EMAIL" (masked), "advice"'
+    )
+    pending_approval: dict[str, Any] | None = Field(
+        default=None,
+        description="Set when the agent is waiting for your OK; answer with POST /v1/ask/resume",
     )
     trace_id: str | None = None
 
@@ -115,3 +120,8 @@ class TriggerRequest(BaseModel):
 class TriggerResponse(BaseModel):
     ticker: str
     enqueued: int = Field(description="Briefs queued: one per user following the ticker")
+
+
+class ResumeRequest(BaseModel):
+    session_id: str = Field(max_length=128, description="The session that's waiting")
+    approved: bool = Field(description="Your decision on the pending action")
