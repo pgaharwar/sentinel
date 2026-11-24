@@ -17,6 +17,7 @@ from langchain_core.callbacks import UsageMetadataCallbackHandler
 from langchain_core.messages import HumanMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.store.base import BaseStore
+from langgraph.types import Command
 
 from sentinel import __version__
 from sentinel.api.schemas import (
@@ -27,10 +28,11 @@ from sentinel.api.schemas import (
     ProfileResponse,
     Readiness,
     ResearchResponse,
+    ResumeRequest,
     Usage,
 )
 from sentinel.auth import authenticate
-from sentinel.config import Settings, Tier, get_settings
+from sentinel.config import ReasoningEffort, Settings, Tier, get_settings
 from sentinel.db import check_database
 from sentinel.graphs import online_eval
 from sentinel.graphs.ask import tools_used
@@ -66,7 +68,7 @@ class Run:
     session_id: str
     spec: ModelSpec
     config: RunnableConfig
-    graph_input: dict[str, Any]
+    graph_input: Any  # a state update, or a Command(resume=...) for a paused run
     handler: Any = None
     guardrails: list[str] = field(default_factory=list)  # checks that fired, e.g. "pii:EMAIL"
     # Counts the tokens of every model call in the run: the agent's and the reranker's inside
@@ -89,32 +91,64 @@ def prepare_run(body: AskRequest, request: Request, settings: SettingsDep) -> Ru
     so a bad request gets a real 4xx status, even on the streaming route."""
     if (body.tier or body.reasoning_effort) and not settings.allow_request_overrides:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "per-request model overrides are disabled")
-    # GAP G6: no per-user rate limits or quotas yet (Phase 10).
-    user_id = authenticate(request, settings)
     # Personal data never reaches the model, traces or memory (guardrails.py).
     question, pii = mask_pii(body.question)
-    ctx = RunContext(
-        user_id=user_id, tier=body.tier or Tier.FAST, reasoning_effort=body.reasoning_effort
+    researching = request.url.path.endswith("/research")
+    run = start_run(
+        request,
+        settings,
+        session_id=body.session_id or new_session_id(),
+        graph_input=(
+            {"question": question} if researching else {"messages": [HumanMessage(question)]}
+        ),
+        tier=body.tier,
+        reasoning_effort=body.reasoning_effort,
     )
+    run.guardrails = [f"pii:{kind}" for kind in pii]
+    return run
+
+
+def prepare_resume(body: ResumeRequest, request: Request, settings: SettingsDep) -> Run:
+    """A paused conversation continues with the user's decision instead of a new question."""
+    return start_run(
+        request,
+        settings,
+        session_id=body.session_id,
+        graph_input=Command(resume={"approved": body.approved}),
+    )
+
+
+def start_run(
+    request: Request,
+    settings: Settings,
+    *,
+    session_id: str,
+    graph_input: Any,
+    tier: Tier | None = None,
+    reasoning_effort: ReasoningEffort | None = None,
+) -> Run:
+    """Who's asking, which model, and the run's config (tracing, token count, thread)."""
+    # GAP G6: no per-user rate limits or quotas yet (Phase 10).
+    user_id = authenticate(request, settings)
+    ctx = RunContext(user_id=user_id, tier=tier or Tier.FAST, reasoning_effort=reasoning_effort)
     spec = spec_for(ctx.tier, settings, reasoning_effort=ctx.reasoning_effort)
     try:
         build_chat_model(spec)  # cached; rejects an effort this model doesn't support -> 400
     except ModelConfigError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
 
-    streaming = request.url.path.endswith("/stream")
-    researching = request.url.path.endswith("/research")
-    session_id = body.session_id or new_session_id()
+    path = request.url.path
+    run_name = path.removeprefix("/v1/").replace("/", "_")  # ask, ask_stream, ask_resume, research
     handler = new_trace_handler(settings)
     usage = UsageMetadataCallbackHandler()
     config = run_config(
         settings,
-        run_name="research" if researching else "ask_stream" if streaming else "ask",
+        run_name=run_name,
         user_id=ctx.user_id,
         session_id=session_id,
         thread_id=thread_id(ctx.user_id, session_id),
         request_id=getattr(request.state, "request_id", None),
-        tags=[ctx.tier.value, *(["stream"] if streaming else [])],
+        tags=[ctx.tier.value, *(["stream"] if path.endswith("/stream") else [])],
         handler=handler,
         usage=usage,
     )
@@ -123,16 +157,14 @@ def prepare_run(body: AskRequest, request: Request, settings: SettingsDep) -> Ru
         session_id=session_id,
         spec=spec,
         config=config,
-        graph_input=(
-            {"question": question} if researching else {"messages": [HumanMessage(question)]}
-        ),
+        graph_input=graph_input,
         handler=handler,
         usage=usage,
-        guardrails=[f"pii:{kind}" for kind in pii],
     )
 
 
 RunDep = Annotated[Run, Depends(prepare_run)]
+ResumeDep = Annotated[Run, Depends(prepare_resume)]
 
 
 @router.get("/health", response_model=Health, tags=["health"])
@@ -172,6 +204,21 @@ async def ready(response: Response, settings: SettingsDep) -> Readiness:
 @router.post("/v1/ask", response_model=AskResponse, tags=["ask"])
 async def ask(run: RunDep, request: Request, settings: SettingsDep) -> AskResponse:
     """Ask a question and get the whole answer at once."""
+    return await run_ask(run, request, settings)
+
+
+@router.post("/v1/ask/resume", response_model=AskResponse, tags=["ask"])
+async def ask_resume(run: ResumeDep, request: Request, settings: SettingsDep) -> AskResponse:
+    """Answer a pending approval (`pending_approval` in the last response) and continue."""
+    if request.app.state.ask_graph.checkpointer is None:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "memory is off: nothing to resume")
+    state = await request.app.state.ask_graph.aget_state(run.config)
+    if not state.interrupts:
+        raise HTTPException(status.HTTP_409_CONFLICT, "nothing in this session is waiting")
+    return await run_ask(run, request, settings)
+
+
+async def run_ask(run: Run, request: Request, settings: Settings) -> AskResponse:
     try:
         result = await request.app.state.ask_graph.ainvoke(
             run.graph_input, config=run.config, context=run.ctx
@@ -180,8 +227,14 @@ async def ask(run: RunDep, request: Request, settings: SettingsDep) -> AskRespon
         log.exception("ask failed")
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, "the model call failed") from exc
 
-    answer, flags = check_answer(result["messages"][-1].text)
-    online_eval.schedule(result["messages"], run.trace_id(), settings)  # after the response
+    # A tool asked for approval (interrupt): the run is paused and saved, not finished.
+    pending = [i.value for i in result.get("__interrupt__", [])]
+    flags: list[str] = []
+    if pending:
+        answer = pending[0].get("question", "Approve?")
+    else:
+        answer, flags = check_answer(result["messages"][-1].text)
+        online_eval.schedule(result["messages"], run.trace_id(), settings)  # after the response
     return AskResponse(
         answer=answer,
         model=run.spec.model,
@@ -192,6 +245,7 @@ async def ask(run: RunDep, request: Request, settings: SettingsDep) -> AskRespon
         latency_ms=run.latency_ms(),
         session_id=run.session_id,
         guardrails=run.guardrails + flags,
+        pending_approval=pending[0] if pending else None,
         trace_id=run.trace_id(),
     )
 
@@ -264,6 +318,7 @@ async def ask_stream(
     The graph runs in its own task (``_detached``) so a client disconnect stops the model call;
     see that function for why.
     """
+    # GAP G31: the stream doesn't report a pending approval; use /v1/ask for those.
     # "messages" streams the tokens; "values" gives the full state after each step, so the last
     # one holds every message of the run, which the online eval needs.
     stream = request.app.state.ask_graph.astream(

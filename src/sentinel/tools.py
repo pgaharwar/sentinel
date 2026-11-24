@@ -19,7 +19,9 @@ from typing import Any, Literal
 
 import psycopg
 from langchain_core.tools import BaseTool, tool
+from langgraph.errors import GraphBubbleUp
 from langgraph.runtime import get_runtime
+from langgraph.types import interrupt
 
 from sentinel.config import get_settings
 from sentinel.data import edgar, finnhub
@@ -40,6 +42,8 @@ async def _sec_company(ticker: str) -> Company:
 async def _run(name: str, fetch: Callable[[], Awaitable[Any]]) -> str:
     try:
         return json.dumps(await fetch(), ensure_ascii=False)
+    except GraphBubbleUp:
+        raise  # an interrupt (human approval) pauses the run: it isn't a tool failure
     except DataSourceError as exc:
         return f"Error: {exc}"
     except Exception:
@@ -184,6 +188,40 @@ async def update_profile(
     return await _run("update_profile", fetch)
 
 
+@tool(parse_docstring=True)
+async def schedule_brief(every_hours: int) -> str:
+    """Set up a recurring research brief of the user's watchlist. Asks the user to approve first.
+
+    Args:
+        every_hours: How often, in hours (24 = daily, 168 = weekly).
+    """
+
+    async def fetch() -> Any:
+        if not 1 <= every_hours <= 168:
+            raise DataSourceError("every_hours must be between 1 and 168")
+        runtime = get_runtime()
+        user_id = runtime.context.user_id if runtime.context else "anonymous"
+        # Human in the loop: the run pauses here and is saved by the checkpointer. The API
+        # returns this question; POST /v1/ask/resume continues with {"approved": true|false}.
+        decision = interrupt(
+            {
+                "action": "schedule_brief",
+                "every_hours": every_hours,
+                "question": f"Create a brief of your watchlist every {every_hours} hours?",
+            }
+        )
+        if not decision.get("approved"):
+            return {"scheduled": False, "reason": "the user declined"}
+        from sentinel import jobs  # jobs imports the research graph, which imports these tools
+
+        conn = await jobs.connect(get_settings())
+        async with conn:
+            schedule = await jobs.add_schedule(conn, user_id, every_hours)
+        return {"scheduled": True, "id": schedule["id"], "every_hours": every_hours}
+
+    return await _run("schedule_brief", fetch)
+
+
 TOOLS: list[BaseTool] = [
     get_stock_quote,
     get_company_profile,
@@ -191,4 +229,5 @@ TOOLS: list[BaseTool] = [
     list_sec_filings,
     search_filings,
     update_profile,
+    schedule_brief,
 ]
