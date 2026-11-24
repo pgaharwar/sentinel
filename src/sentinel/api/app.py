@@ -12,7 +12,8 @@ from contextlib import asynccontextmanager
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request, Response
 
-from sentinel import __version__
+from sentinel import __version__, jobs
+from sentinel.api.jobs import router as jobs_router
 from sentinel.api.routes import router
 from sentinel.config import get_settings
 from sentinel.graphs.ask import build_ask_graph
@@ -33,6 +34,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.store = memory.store  # the profile routes read and delete through it
         app.state.ask_graph = build_ask_graph(memory.checkpointer, memory.store)
         app.state.research_graph = build_research_graph()
+        if memory.checkpointer is not None:  # the database is up
+            await jobs.ensure_schema(settings)
+        app.state.redis = await jobs.open_queue(settings)
         log.info(
             "sentinel %s started: fast=%s(%s) strong=%s(%s) memory=%s",
             __version__,
@@ -45,6 +49,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if not settings.api_keys:
             log.warning("authentication off: set SENTINEL_API_KEYS; x-user-id is trusted")
         yield
+        if app.state.redis is not None:
+            await app.state.redis.aclose()
     flush_traces(settings)
 
 
@@ -63,6 +69,7 @@ def create_app() -> FastAPI:
         return response
 
     app.include_router(router)
+    app.include_router(jobs_router)
     return app
 
 

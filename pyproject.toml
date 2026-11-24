@@ -22,6 +22,7 @@ dependencies = [
     "beautifulsoup4>=4.13,<5",
     "lxml>=6,<7",
     "langgraph-checkpoint-postgres>=3.2,<4",
+    "redis>=5,<9",
 ]
 
 [project.scripts]
@@ -35,6 +36,7 @@ dev = [
     "ruff>=0.14",
     "mypy>=1.18",
     "deepeval>=4.3,<5",
+    "fakeredis>=2.30,<3",
 ]
 
 [build-system]

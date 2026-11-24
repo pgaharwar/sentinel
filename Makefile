@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup env up down logs ps check lint fmt typecheck test smoke config rag-load rag-split rag-embed rag-similar rag-store rag-db rag-search rag-rerank rag-answer rag-eval rag-eval-answers rag-golden-parts rag-crosscheck rag-label rag-calibrate agent-eval psql research
+.PHONY: help setup env up down logs ps check lint fmt typecheck test smoke config rag-load rag-split rag-embed rag-similar rag-store rag-db rag-search rag-rerank rag-answer rag-eval rag-eval-answers rag-golden-parts rag-crosscheck rag-label rag-calibrate agent-eval psql research reports worker-logs
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -97,6 +97,12 @@ rag-label: ## Label the claims of the last `rag-eval-answers` run by hand (inter
 # Runs on your machine, where the labels are: the app image has the labels from its last build.
 rag-calibrate: ## Measure the faithfulness judge against the hand labels (agreement, kappa)
 	uv run sentinel rag calibrate $(or $(GOLDEN),nvda_10k)
+
+reports: ## Your latest background reports (autonomous mode)
+	curl -s localhost:8000/v1/reports -H "x-user-id: $${U:-anonymous}" | python3 -m json.tool
+
+worker-logs: ## Follow the autonomous-mode worker
+	docker compose logs -f worker
 
 research: ## Research a question with a supervisor and parallel subagents: make research Q="..."
 	docker compose exec app sentinel research $(Q)

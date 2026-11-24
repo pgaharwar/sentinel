@@ -88,6 +88,31 @@ def _print_config() -> int:
     return 0
 
 
+async def _worker() -> int:
+    """Run the autonomous-mode worker until stopped (Ctrl+C or SIGTERM from Docker)."""
+    import signal
+
+    from sentinel import jobs
+    from sentinel.memory import open_memory
+
+    settings = get_settings()
+    redis = await jobs.open_queue(settings)
+    if redis is None:
+        print(f"Redis isn't reachable at {settings.redis_url}.", file=sys.stderr)
+        return 2
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, stop.set)  # finish the current job, then exit
+    async with open_memory(settings) as memory:  # the store: watchlists for scheduled briefs
+        try:
+            await jobs.work(settings, redis, memory.store, stop)
+        finally:
+            await redis.aclose()
+            flush_traces(settings)
+    return 0
+
+
 async def _research(question: str) -> int:
     """Run the research graph once and show its plan, each subagent's finding and the report."""
     s = get_settings()
@@ -995,6 +1020,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="sentinel")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("config", help="print the effective model and tracing configuration")
+    sub.add_parser("worker", help="run the autonomous-mode worker (jobs, schedules)")
     research_cmd = sub.add_parser(
         "research", help="research a question with a supervisor and parallel subagents"
     )
@@ -1112,6 +1138,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_rag_calibrate(args.golden))
     if args.command == "agent" and args.step == "eval":
         return asyncio.run(_agent_eval(args.golden))
+    if args.command == "worker":
+        return asyncio.run(_worker())
     if args.command == "research":
         return asyncio.run(_research(" ".join(args.question)))
     return asyncio.run(_smoke(Tier(args.tier), args.effort, args.question))

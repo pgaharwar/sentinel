@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from pydantic import BaseModel, Field
 
 from sentinel.config import ReasoningEffort, Tier
@@ -70,3 +72,46 @@ class ResearchResponse(BaseModel):
     latency_ms: float
     guardrails: list[str] = Field(default_factory=list)
     trace_id: str | None = None
+
+
+# --- autonomous mode (jobs.py) -------------------------------------------------------------------
+
+
+class JobRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=4000)
+
+
+class JobResponse(BaseModel):
+    id: str
+    status: str
+
+
+class Report(BaseModel):
+    id: str
+    kind: str = Field(description='"research" (you asked) or "brief" (scheduled or triggered)')
+    question: str
+    status: str = Field(description="queued, running, done or failed")
+    report: str | None = None
+    error: str | None = None
+    trace_id: str | None = None
+    created_at: datetime
+    finished_at: datetime | None = None
+
+
+class ScheduleRequest(BaseModel):
+    every_hours: int = Field(ge=1, le=24 * 7, description="How often to brief your watchlist")
+
+
+class Schedule(BaseModel):
+    id: str
+    every_hours: int
+    next_run_at: datetime
+
+
+class TriggerRequest(BaseModel):
+    ticker: str = Field(min_length=1, max_length=10)
+
+
+class TriggerResponse(BaseModel):
+    ticker: str
+    enqueued: int = Field(description="Briefs queued: one per user following the ticker")

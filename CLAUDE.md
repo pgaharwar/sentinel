@@ -63,6 +63,7 @@ Every change should make the concepts easier to follow, not harder.
 | Measure the faithfulness judge against the labels (local) | `make rag-calibrate` |
 | Score the agent's tools, rounds and errors on its golden set | `make agent-eval` |
 | Research mode: supervisor and parallel subagents | `make research Q="..."` |
+| Background reports; the worker's log | `make reports U=<user>`, `make worker-logs` |
 | SQL prompt in the app database | `make psql` |
 
 ## Code style: simple and readable
@@ -122,6 +123,7 @@ src/sentinel/
   guardrails.py      PII masking on the way in, advice check on the way out
   memory.py          memory in Postgres: checkpointer (thread = user + session) and store
   profile.py         long-term memory: the per-user profile (watchlist, preferences)
+  jobs.py            autonomous mode: Redis job queue, worker, schedules, triggers, reports
   data/              data sources: http.py (retries, cache), edgar.py, finnhub.py, companies.py
   tools.py           agent tools (return JSON or "Error: ..." text, never raise)
   rag/               RAG pipeline, one module per step (load, split, embed, store, search, rerank,
@@ -133,7 +135,7 @@ src/sentinel/
                      context.py trims the history the model sees; evaluate.py scores the
                      agent's trajectories; online_eval.py scores live
                      answers on their traces; golden/ question sets)
-  api/               FastAPI app, routes, schemas
+  api/               FastAPI app, routes (jobs.py: autonomous-mode routes), schemas
   cli.py             `sentinel config`, `sentinel smoke`, `sentinel rag ...`
 tests/               pytest suite (fake and scripted models, mocked HTTP; fakes.py, fixtures/)
 scripts/             developer scripts (init_env.py)
